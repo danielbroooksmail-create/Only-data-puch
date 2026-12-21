@@ -1,0 +1,21 @@
+{
+  "name": "watchNewLead",
+  "label": "Watch New Leads",
+  "description": "Triggers immediately when a new lead is created in LedgerOps Console.",
+  "type": "instant_trigger",
+  "webhook": "ledgerops-events-webhook",
+  "parameters": [
+    {
+      "name": "event",
+      "type": "hidden",
+      "default": "lead.created"
+    }
+  ],
+  "interface": [
+    { "name": "id", "type": "text", "label": "Event ID" },
+    { "name": "event", "type": "text", "label": "Event Name" },
+    { "name": "source", "type": "text", "label": "Source" },
+    { "name": "timestamp", "type": "date", "label": "Timestamp" },
+    { "name": "data", "type": "collection", "label": "Lead Data" }
+  ]
+}

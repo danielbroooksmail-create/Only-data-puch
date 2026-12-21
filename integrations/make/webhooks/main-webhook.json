@@ -1,0 +1,42 @@
+{
+  "name": "ledgerops-events-webhook",
+  "label": "LedgerOps Instant Events",
+  "type": "web",
+  "parameters": [
+    {
+      "name": "event",
+      "type": "select",
+      "label": "Event Type",
+      "required": true,
+      "options": [
+        { "label": "New Lead (lead.created)", "value": "lead.created" },
+        { "label": "Updated Lead (lead.updated)", "value": "lead.updated" },
+        { "label": "New Account (account.created)", "value": "account.created" },
+        { "label": "New Pipeline Record (pipeline.record_created)", "value": "pipeline.record_created" },
+        { "label": "Updated Pipeline Record (pipeline.record_updated)", "value": "pipeline.record_updated" },
+        { "label": "New Form Submission (form.submitted)", "value": "form.submitted" },
+        { "label": "New Custom Event (custom.event)", "value": "custom.event" }
+      ]
+    }
+  ],
+  "attach": {
+    "url": "/v1/webhooks/subscribe",
+    "method": "POST",
+    "body": {
+      "targetUrl": "{{webhook.url}}",
+      "event": "{{parameters.event}}"
+    },
+    "response": {
+      "data": {
+        "externalHookId": "{{body.id}}"
+      }
+    }
+  },
+  "detach": {
+    "url": "/v1/webhooks/subscribe/{{webhook.externalHookId}}",
+    "method": "DELETE"
+  },
+  "communication": {
+    "output": "{{body}}"
+  }
+}

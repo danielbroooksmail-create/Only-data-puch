@@ -1,0 +1,34 @@
+{
+  "name": "findAccount",
+  "label": "Find an Account",
+  "description": "Searches managed accounts by name, code, or owner.",
+  "type": "search",
+  "communication": {
+    "url": "/v1/accounts",
+    "method": "GET",
+    "qs": {
+      "q": "{{parameters.query}}"
+    },
+    "response": {
+      "iterate": "{{body}}",
+      "output": {
+        "id": "{{item.id}}",
+        "accountCode": "{{item.accountCode}}",
+        "name": "{{item.name}}",
+        "owner": "{{item.owner}}",
+        "tier": "{{item.tier}}",
+        "region": "{{item.region}}",
+        "seats": "{{item.seats}}",
+        "status": "{{item.status}}"
+      }
+    }
+  },
+  "expect": [
+    {
+      "name": "query",
+      "type": "text",
+      "label": "Search Query",
+      "required": false
+    }
+  ]
+}

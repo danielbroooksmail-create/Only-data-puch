@@ -1,0 +1,20 @@
+{
+  "name": "watchNewAccount",
+  "label": "Watch New Accounts",
+  "description": "Triggers immediately when a new managed account is created.",
+  "type": "instant_trigger",
+  "webhook": "ledgerops-events-webhook",
+  "parameters": [
+    {
+      "name": "event",
+      "type": "hidden",
+      "default": "account.created"
+    }
+  ],
+  "interface": [
+    { "name": "id", "type": "text", "label": "Event ID" },
+    { "name": "event", "type": "text", "label": "Event Name" },
+    { "name": "timestamp", "type": "date", "label": "Timestamp" },
+    { "name": "data", "type": "collection", "label": "Account Data" }
+  ]
+}

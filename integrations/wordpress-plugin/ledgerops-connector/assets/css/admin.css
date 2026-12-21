@@ -1,0 +1,135 @@
+.ledgerops-wrap {
+	max-width: 1120px;
+}
+
+.ledgerops-header {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 16px;
+	margin: 16px 0 20px;
+	flex-wrap: wrap;
+}
+
+.ledgerops-header h1 {
+	margin: 0;
+	padding: 0;
+	font-size: 24px;
+	font-weight: 600;
+}
+
+.ledgerops-subtitle {
+	margin: 6px 0 0;
+	color: #50575e;
+	font-size: 13px;
+}
+
+.ledgerops-badge {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	padding: 6px 12px;
+	border-radius: 999px;
+	font-size: 12px;
+	font-weight: 600;
+	border: 1px solid #dcdcde;
+	background: #ffffff;
+	color: #50575e;
+}
+
+.ledgerops-badge.is-connected {
+	border-color: #a7f3d0;
+	background: #ecfdf5;
+	color: #065f46;
+}
+
+.ledgerops-dot {
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: #8c8f94;
+}
+
+.ledgerops-badge.is-connected .ledgerops-dot {
+	background: #10b981;
+}
+
+.ledgerops-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+	gap: 16px;
+	margin-bottom: 16px;
+}
+
+.ledgerops-card {
+	background: #ffffff;
+	border: 1px solid #c3c4c7;
+	border-radius: 6px;
+	padding: 18px 22px;
+	box-shadow: 0 1px 1px rgba(0, 0, 0, 0.04);
+}
+
+.ledgerops-card-wide {
+	margin-bottom: 16px;
+}
+
+.ledgerops-card h2 {
+	margin: 0 0 12px;
+	font-size: 16px;
+	font-weight: 600;
+}
+
+.ledgerops-kv-table {
+	width: 100%;
+	border-collapse: collapse;
+}
+
+.ledgerops-kv-table th,
+.ledgerops-kv-table td {
+	padding: 8px 4px;
+	border-bottom: 1px solid #f0f0f1;
+	text-align: left;
+	vertical-align: middle;
+	font-size: 13px;
+}
+
+.ledgerops-kv-table th {
+	width: 42%;
+	color: #50575e;
+	font-weight: 500;
+}
+
+.ledgerops-kv-table tr:last-child th,
+.ledgerops-kv-table tr:last-child td {
+	border-bottom: 0;
+}
+
+.ledgerops-text-success {
+	color: #047857;
+}
+
+.ledgerops-text-muted {
+	color: #646970;
+}
+
+.ledgerops-actions-row {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	margin-top: 16px;
+	flex-wrap: wrap;
+}
+
+.ledgerops-copy-btn {
+	margin-left: 6px !important;
+	vertical-align: middle !important;
+}
+
+.ledgerops-check-row {
+	display: block;
+	margin-bottom: 8px;
+}
+
+.ledgerops-check-row:last-child {
+	margin-bottom: 0;
+}

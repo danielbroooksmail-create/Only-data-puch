@@ -1,0 +1,19 @@
+{
+  "name": "deleteLead",
+  "label": "Delete a Lead",
+  "description": "Deletes a lead row from the sales pipeline sheet.",
+  "type": "action",
+  "communication": {
+    "url": "/v1/leads/{{parameters.id}}",
+    "method": "DELETE",
+    "response": {
+      "output": {
+        "deleted": true,
+        "id": "{{parameters.id}}"
+      }
+    }
+  },
+  "expect": [
+    { "name": "id", "type": "text", "label": "Lead ID", "required": true }
+  ]
+}

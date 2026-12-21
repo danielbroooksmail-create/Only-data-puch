@@ -1,0 +1,29 @@
+{
+  "name": "createPipelineRecord",
+  "label": "Create a Pipeline Record",
+  "description": "Appends a new record to any LedgerOps pipeline sheet.",
+  "type": "action",
+  "communication": {
+    "url": "/v1/pipeline-records",
+    "method": "POST",
+    "body": {
+      "sheetId": "{{parameters.sheetId || 'sales'}}",
+      "name": "{{parameters.name}}",
+      "stage": "{{parameters.stage}}",
+      "contacts": "{{parameters.contacts}}",
+      "source": "{{parameters.source || 'Make'}}",
+      "dealSize": "{{parameters.dealSize}}"
+    },
+    "response": {
+      "output": "{{body}}"
+    }
+  },
+  "expect": [
+    { "name": "sheetId", "type": "text", "label": "Pipeline Sheet ID", "default": "sales", "required": true },
+    { "name": "name", "type": "text", "label": "Record Name", "required": true },
+    { "name": "stage", "type": "text", "label": "Stage" },
+    { "name": "contacts", "type": "text", "label": "Contacts" },
+    { "name": "source", "type": "text", "label": "Source" },
+    { "name": "dealSize", "type": "text", "label": "Value / Deal Size" }
+  ]
+}

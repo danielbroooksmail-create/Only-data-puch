@@ -1,0 +1,31 @@
+{
+  "name": "createLead",
+  "label": "Create a Lead",
+  "description": "Creates a new lead row inside the sales (or specified) pipeline sheet.",
+  "type": "action",
+  "communication": {
+    "url": "/v1/leads",
+    "method": "POST",
+    "body": {
+      "name": "{{parameters.name}}",
+      "email": "{{parameters.email}}",
+      "stage": "{{parameters.stage}}",
+      "source": "{{parameters.source}}",
+      "priority": "{{parameters.priority}}",
+      "dealSize": "{{parameters.dealSize}}",
+      "targetSheet": "{{parameters.targetSheet || 'sales'}}"
+    },
+    "response": {
+      "output": "{{body}}"
+    }
+  },
+  "expect": [
+    { "name": "name", "type": "text", "label": "Lead Name", "required": true },
+    { "name": "email", "type": "email", "label": "Contact Email", "required": false },
+    { "name": "stage", "type": "text", "label": "Pipeline Stage", "default": "Qualification" },
+    { "name": "source", "type": "text", "label": "Lead Source", "default": "Make" },
+    { "name": "priority", "type": "select", "label": "Priority", "options": ["Low", "Medium", "High"] },
+    { "name": "dealSize", "type": "text", "label": "Deal Size" },
+    { "name": "targetSheet", "type": "text", "label": "Target Pipeline Sheet", "default": "sales" }
+  ]
+}

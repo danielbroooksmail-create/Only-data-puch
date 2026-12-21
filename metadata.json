@@ -1,0 +1,6 @@
+{
+  "name": "LedgerOps Console",
+  "description": "Backend management application with sidebar navigation across operational dashboards and a profile management area.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

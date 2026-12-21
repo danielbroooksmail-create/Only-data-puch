@@ -1,0 +1,23 @@
+{
+  "name": "createCustomEvent",
+  "label": "Send a Custom Event",
+  "description": "Emits a custom event into LedgerOps Console and triggers downstream subscriptions.",
+  "type": "action",
+  "communication": {
+    "url": "/v1/custom-events",
+    "method": "POST",
+    "body": {
+      "name": "{{parameters.eventName}}",
+      "email": "{{parameters.email}}",
+      "details": "{{parameters.details}}"
+    },
+    "response": {
+      "output": "{{body}}"
+    }
+  },
+  "expect": [
+    { "name": "eventName", "type": "text", "label": "Event Name", "required": true },
+    { "name": "email", "type": "email", "label": "Associated Email" },
+    { "name": "details", "type": "text", "label": "Details / Metadata" }
+  ]
+}

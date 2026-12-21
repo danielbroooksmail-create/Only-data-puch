@@ -1,0 +1,546 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>LedgerOps Gmail Dashboard</title>
+    <link rel="stylesheet" href="dashboard.css" />
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <!-- Sidebar -->
+      <aside class="sidebar">
+        <div class="sidebar-header">
+          <div class="brand-mark">LO</div>
+          <div class="brand-copy">
+            <div class="brand-title">LedgerOps</div>
+            <div class="brand-subtitle">Gmail Pipelines v2.1</div>
+          </div>
+        </div>
+
+        <div class="account-switcher">
+          <label for="accountQuickFilter" class="micro-label">ACTIVE ACCOUNT (<span id="sidebarAcctCount">0</span>)</label>
+          <input id="accountQuickFilter" type="search" class="text-input sidebar-search" placeholder="Filter 60+ accounts..." />
+          <select id="activeAccountSelect" class="select-input"></select>
+          <div id="connectionMeta" class="connection-meta">Not connected</div>
+        </div>
+
+        <nav class="nav-list" aria-label="Dashboard sections">
+          <button class="nav-item active" data-view="overview" type="button">
+            <span class="nav-icon">◈</span> Overview
+          </button>
+          <button class="nav-item" data-view="pipelines" type="button">
+            <span class="nav-icon">⊞</span> Pipelines
+          </button>
+          <button class="nav-item" data-view="compose" type="button">
+            <span class="nav-icon">✎</span> Compose &amp; Variables
+          </button>
+          <button class="nav-item" data-view="campaigns" type="button">
+            <span class="nav-icon">◷</span> Campaigns &amp; Queue
+          </button>
+          <button class="nav-item" data-view="accounts" type="button">
+            <span class="nav-icon">⚙</span> Accounts &amp; Setup
+          </button>
+        </nav>
+
+        <div class="sidebar-footer">
+          <div class="quota-box">
+            <div class="quota-row">
+              <span>Daily Gmail Quota</span>
+              <strong id="sidebarQuota">—</strong>
+            </div>
+            <div class="quota-track">
+              <div id="sidebarQuotaBar" class="quota-fill" style="width: 0%"></div>
+            </div>
+            <div id="totalFleetQuotaHint" class="quota-hint">Quota reported by Apps Script</div>
+          </div>
+          <a id="openSheetLink" href="#" target="_blank" rel="noopener noreferrer" class="sheet-link hidden">
+            Open Google Sheet ↗
+          </a>
+        </div>
+      </aside>
+
+      <!-- Main Area -->
+      <div class="main-area">
+        <header class="topbar">
+          <div>
+            <h1 id="pageTitle" class="page-title">Overview</h1>
+            <p id="pageSubtitle" class="page-subtitle">Per-account pipelines, charts &amp; serverless scheduling</p>
+          </div>
+          <div class="topbar-actions">
+            <button id="refreshBtn" class="btn btn-secondary" type="button">↻ Refresh</button>
+            <button id="themeToggleBtn" class="btn btn-secondary" type="button" title="Toggle light/dark mode">◐ Theme</button>
+            <button id="quickComposeBtn" class="btn btn-primary" type="button">+ Compose</button>
+            <button id="closeDrawerBtn" class="btn btn-ghost hidden" type="button" title="Close (Esc)">✕</button>
+          </div>
+        </header>
+
+        <div id="bannerSlot" class="banner-slot"></div>
+
+        <main class="content">
+          <!-- VIEW 1: OVERVIEW -->
+          <section id="view-overview" class="view active">
+            <div class="kpi-grid">
+              <div class="kpi-card">
+                <div class="kpi-label">Pipelines</div>
+                <div id="kpiPipelines" class="kpi-value">0</div>
+                <div class="kpi-foot">Synced in Google Sheet</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">Total Leads</div>
+                <div id="kpiLeads" class="kpi-value">0</div>
+                <div class="kpi-foot">Across all pipelines</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">Sent / Pending</div>
+                <div id="kpiSentPending" class="kpi-value">0 / 0</div>
+                <div id="kpiFailedSub" class="kpi-foot">0 failed</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">Quota Left Today</div>
+                <div id="kpiQuota" class="kpi-value">—</div>
+                <div id="kpiTriggersSub" class="kpi-foot">0 active cloud triggers</div>
+              </div>
+            </div>
+
+            <div class="two-col">
+              <div class="panel">
+                <div class="panel-header">
+                  <div>
+                    <h2 class="panel-title">Leads by Pipeline</h2>
+                    <p class="panel-desc">Row distribution stored in this account's Google Sheet</p>
+                  </div>
+                </div>
+                <div id="pipelineChart" class="chart-box"></div>
+              </div>
+
+              <div class="panel">
+                <div class="panel-header">
+                  <div>
+                    <h2 class="panel-title">Campaign Delivery Breakdown</h2>
+                    <p class="panel-desc">Sent, pending, and failed across recent campaigns</p>
+                  </div>
+                </div>
+                <div id="campaignChart" class="chart-box"></div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h2 class="panel-title">Recent Activity Log</h2>
+                  <p class="panel-desc">Direct from Apps Script execution logs</p>
+                </div>
+              </div>
+              <div id="recentLogsList" class="table-scroll"></div>
+            </div>
+          </section>
+
+          <!-- VIEW 2: PIPELINES (SPREADSHEET VIEW) -->
+          <section id="view-pipelines" class="view">
+            <div class="pipeline-toolbar">
+              <div class="toolbar-group">
+                <select id="pipelineSelect" class="select-input compact"></select>
+                <input id="pipelineSearch" type="search" class="text-input compact" placeholder="Search all columns..." />
+                <select id="pipelineFilterCol" class="select-input compact">
+                  <option value="">Filter column...</option>
+                </select>
+                <input id="pipelineFilterVal" type="text" class="text-input compact" placeholder="Contains..." />
+              </div>
+              <div class="toolbar-group">
+                <label class="btn btn-secondary file-label">
+                  ↑ Import CSV
+                  <input id="csvImportInput" type="file" accept=".csv,text/csv" hidden />
+                </label>
+                <button id="exportCsvBtn" class="btn btn-secondary" type="button">↓ Export CSV</button>
+                <button id="addRowBtn" class="btn btn-secondary" type="button">+ Row</button>
+                <button id="deletePipelineBtn" class="btn btn-danger-ghost" type="button">Delete Pipeline</button>
+                <button id="composeFromPipelineBtn" class="btn btn-primary" type="button">Compose with Pipeline →</button>
+              </div>
+            </div>
+
+            <div class="panel spreadsheet-panel">
+              <div id="pipelineMetaBar" class="pipeline-meta-bar">Select a pipeline or import a CSV to get started.</div>
+              <div id="spreadsheetContainer" class="table-scroll spreadsheet-scroll"></div>
+            </div>
+          </section>
+
+          <!-- VIEW 3: COMPOSE & VARIABLES -->
+          <section id="view-compose" class="view">
+            <div class="compose-grid">
+              <div class="panel compose-editor">
+                <div class="form-row two">
+                  <div class="field">
+                    <label for="composePipelineSelect">Select Pipeline</label>
+                    <select id="composePipelineSelect" class="select-input"></select>
+                  </div>
+                  <div class="field">
+                    <label for="composeEmailCol">Recipient Email Column</label>
+                    <select id="composeEmailCol" class="select-input"></select>
+                  </div>
+                </div>
+
+                <div class="form-row two">
+                  <div class="field">
+                    <label for="composeCampaignName">Campaign Name</label>
+                    <input id="composeCampaignName" type="text" class="text-input" placeholder="e.g. Q1 Outreach Wave 1" />
+                  </div>
+                  <div class="field">
+                    <label for="composeSenderName">Sender Display Name (optional)</label>
+                    <input id="composeSenderName" type="text" class="text-input" placeholder="e.g. Alex from Acme" />
+                  </div>
+                </div>
+
+                <div class="field">
+                  <div class="label-row">
+                    <label>Pipeline Variables (click to insert at cursor)</label>
+                    <span class="hint-inline" id="varInsertHint">Active field: Subject or Body</span>
+                  </div>
+                  <div id="variableChips" class="chip-grid">
+                    <span class="muted">Select a pipeline above to load header variables.</span>
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label for="composeSubject">Subject Line</label>
+                  <input id="composeSubject" type="text" class="text-input" placeholder="Quick idea for {{Company}}, {{First Name}}" />
+                </div>
+
+                <div class="field">
+                  <div class="label-row">
+                    <label for="composeBody">Email Body</label>
+                    <label class="checkbox-inline">
+                      <input id="composeIsHtml" type="checkbox" />
+                      <span>HTML mode</span>
+                    </label>
+                  </div>
+                  <textarea id="composeBody" rows="11" class="textarea-input" placeholder="Hi {{First Name}},&#10;&#10;I noticed {{Company}} is growing fast..."></textarea>
+                </div>
+
+                <div class="form-row two">
+                  <div class="field">
+                    <label for="composeReplyTo">Reply-To Email (optional)</label>
+                    <input id="composeReplyTo" type="email" class="text-input" placeholder="replies@yourdomain.com" />
+                  </div>
+                  <div class="compose-actions">
+                    <button id="openScheduleModalBtn" class="btn btn-primary btn-lg" type="button">
+                      Schedule Send →
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="panel compose-preview">
+                <div class="panel-header">
+                  <div>
+                    <h2 class="panel-title">Live Personalized Preview</h2>
+                    <p class="panel-desc" id="previewRowMeta">Row 0 of 0</p>
+                  </div>
+                  <div class="preview-nav">
+                    <button id="previewPrevBtn" class="btn btn-secondary btn-sm" type="button">‹</button>
+                    <button id="previewNextBtn" class="btn btn-secondary btn-sm" type="button">›</button>
+                  </div>
+                </div>
+
+                <div class="preview-envelope">
+                  <div class="preview-line"><span>To:</span> <strong id="previewTo">—</strong></div>
+                  <div class="preview-line"><span>Subject:</span> <strong id="previewSubject">—</strong></div>
+                </div>
+
+                <div id="unresolvedVarsWarn" class="warning-box hidden" style="margin:0"></div>
+                <div id="previewBodyText" class="preview-body">Select a pipeline with rows to preview your message.</div>
+                <iframe id="previewBodyHtml" class="preview-iframe hidden" sandbox="" title="HTML email preview"></iframe>
+              </div>
+            </div>
+          </section>
+
+          <!-- VIEW 4: CAMPAIGNS & QUEUE -->
+          <section id="view-campaigns" class="view">
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h2 class="panel-title">Scheduled &amp; Past Campaigns</h2>
+                  <p class="panel-desc">Runs on Google's cloud servers even when your laptop is shut down or offline</p>
+                </div>
+                <button id="refreshCampaignsBtn" class="btn btn-secondary" type="button">↻ Refresh Status</button>
+              </div>
+              <div id="campaignsList" class="campaigns-list"></div>
+            </div>
+
+            <div id="campaignLogsPanel" class="panel hidden">
+              <div class="panel-header">
+                <div>
+                  <h2 id="campaignLogsTitle" class="panel-title">Recipient Queue Logs</h2>
+                  <p class="panel-desc">Exact timestamps and delivery status from Google Sheet</p>
+                </div>
+                <button id="closeLogsBtn" class="btn btn-secondary btn-sm" type="button">Close</button>
+              </div>
+              <div id="campaignLogsTable" class="table-scroll"></div>
+            </div>
+          </section>
+
+          <!-- VIEW 5: ACCOUNTS & SETUP (60+ ACCOUNTS READY) -->
+          <section id="view-accounts" class="view">
+            <div class="kpi-grid">
+              <div class="kpi-card">
+                <div class="kpi-label">Saved Accounts</div>
+                <div id="fleetTotalAccounts" class="kpi-value">0</div>
+                <div class="kpi-foot">No 10-account cap</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">Healthy / Errors</div>
+                <div id="fleetHealth" class="kpi-value">0 / 0</div>
+                <div class="kpi-foot">From last health check</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">Combined Daily Quota</div>
+                <div id="fleetQuota" class="kpi-value">0</div>
+                <div class="kpi-foot">Across known accounts</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">Groups / Profiles</div>
+                <div id="fleetGroups" class="kpi-value">0</div>
+                <div class="kpi-foot">Organize 60+ accounts cleanly</div>
+              </div>
+            </div>
+
+            <div class="two-col">
+              <div class="panel">
+                <div class="panel-header">
+                  <div>
+                    <h2 class="panel-title">Add / Edit Gmail Account</h2>
+                    <p class="panel-desc">Matches by actual email address (never fragile /u/N index)</p>
+                  </div>
+                </div>
+                <form id="accountForm" class="stack-form">
+                  <div class="form-row two">
+                    <div class="field">
+                      <label for="acctEmail">Gmail Address</label>
+                      <input id="acctEmail" type="email" required class="text-input" placeholder="account1@gmail.com" />
+                    </div>
+                    <div class="field">
+                      <label for="acctGroup">Group / Chrome Profile</label>
+                      <input id="acctGroup" type="text" class="text-input" placeholder="e.g. Profile 1" />
+                    </div>
+                  </div>
+                  <div class="field">
+                    <label for="acctUrl">Apps Script Web App URL</label>
+                    <input id="acctUrl" type="url" required class="text-input" placeholder="https://script.google.com/macros/s/.../exec" />
+                  </div>
+                  <div class="field">
+                    <div class="label-row">
+                      <label for="acctToken">Secret Token (min 24 chars, Script Properties)</label>
+                      <button id="generateSecretBtn" class="btn btn-secondary btn-sm" type="button">Generate 32-byte</button>
+                    </div>
+                    <input id="acctToken" type="password" required minlength="24" class="text-input mono-text" placeholder="Your 24+ char random SECRET_TOKEN" />
+                  </div>
+                  <div class="form-actions">
+                    <button id="saveAccountBtn" class="btn btn-primary" type="submit">Save &amp; Test Connection</button>
+                    <button id="clearAccountFormBtn" class="btn btn-secondary" type="button">Clear</button>
+                  </div>
+                </form>
+                <div id="accountTestOutput" class="test-output hidden"></div>
+              </div>
+
+              <div class="panel">
+                <div class="panel-header">
+                  <div>
+                    <h2 class="panel-title">Bulk Import / Export (60+ Accounts)</h2>
+                    <p class="panel-desc">Paste CSV lines: <code>email,url,token,group</code></p>
+                  </div>
+                </div>
+                <textarea id="bulkAccountsInput" rows="7" class="textarea-input mono-text" placeholder="sales1@gmail.com,https://script.google.com/macros/s/.../exec,secret1,Profile 1&#10;sales2@gmail.com,https://script.google.com/macros/s/.../exec,secret2,Profile 1"></textarea>
+                <div class="toolbar-group" style="margin-top:10px">
+                  <button id="bulkImportBtn" class="btn btn-primary" type="button">Import Lines</button>
+                  <label class="btn btn-secondary file-label">
+                    ↑ Import Sync Bundle / CSV
+                    <input id="bulkAccountsFile" type="file" accept=".csv,.json,text/csv,application/json" hidden />
+                  </label>
+                  <button id="exportAccountsCsvBtn" class="btn btn-secondary" type="button">↓ Export CSV</button>
+                  <button id="exportAccountsJsonBtn" class="btn btn-secondary" type="button">↓ Export Sync Bundle</button>
+                </div>
+                <div id="bulkImportStatus" class="muted" style="margin-top:8px"></div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h2 class="panel-title">Saved Gmail Accounts (<span id="savedAccountsCount">0</span>)</h2>
+                  <p class="panel-desc">Search, group-filter, and batch health-check (5 concurrent requests)</p>
+                </div>
+                <div class="toolbar-group">
+                  <input id="accountsSearch" type="search" class="text-input compact" placeholder="Search email/group..." />
+                  <select id="accountsGroupFilter" class="select-input compact">
+                    <option value="">All groups</option>
+                  </select>
+                  <button id="testFilteredBtn" class="btn btn-primary" type="button">↻ Test Filtered</button>
+                </div>
+              </div>
+              <div id="batchTestProgress" class="summary-box hidden" style="margin-bottom:10px"></div>
+              <div id="savedAccountsList" class="accounts-list accounts-scroll"></div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h2 class="panel-title">Quick Setup Shortcuts (Per Chrome Profile)</h2>
+                  <p class="panel-desc">Google supports ~10 accounts per Chrome profile — organize 60+ accounts into 6+ Chrome profiles</p>
+                </div>
+              </div>
+              <div id="authUserLinks" class="authuser-grid"></div>
+              <p class="setup-note">
+                Tip: Save every account into one spreadsheet/CSV as you deploy (<code>email,url,token,group</code>), then paste it once into <strong>Bulk Import</strong> in each Chrome profile and in LedgerOps → Pipeline → <strong>Gmail Sync</strong>.
+              </p>
+            </div>
+          </section>
+        </main>
+      </div>
+    </div>
+
+    <!-- Schedule Send Modal -->
+    <div id="scheduleModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="scheduleModalTitle">
+      <div class="modal-card">
+        <div class="modal-header">
+          <div>
+            <h2 id="scheduleModalTitle" class="panel-title">Schedule Send</h2>
+            <p class="panel-desc">Runs automatically on Google's servers even if your PC is off</p>
+          </div>
+          <button id="closeScheduleModalBtn" class="btn btn-ghost btn-sm" type="button">✕</button>
+        </div>
+
+        <form id="scheduleForm" class="stack-form">
+          <div class="form-row two">
+            <div class="field">
+              <label for="schedDate">Start Date</label>
+              <input id="schedDate" type="date" required class="text-input" />
+            </div>
+            <div class="field">
+              <label for="schedTime">Start Time</label>
+              <input id="schedTime" type="time" required class="text-input" />
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="schedTimezone">Schedule Timezone</label>
+            <select id="schedTimezone" class="select-input">
+              <option value="local">Browser Local Time</option>
+              <option value="UTC">UTC</option>
+              <option value="America/New_York">America/New_York (ET)</option>
+              <option value="America/Los_Angeles">America/Los_Angeles (PT)</option>
+              <option value="America/Chicago">America/Chicago (CT)</option>
+              <option value="Europe/London">Europe/London (GMT/BST)</option>
+              <option value="Europe/Berlin">Europe/Berlin (CET/CEST)</option>
+              <option value="Asia/Dubai">Asia/Dubai (GST)</option>
+              <option value="Asia/Karachi">Asia/Karachi (PKT)</option>
+              <option value="Asia/Kolkata">Asia/Kolkata (IST)</option>
+              <option value="Asia/Singapore">Asia/Singapore (SGT)</option>
+              <option value="Asia/Tokyo">Asia/Tokyo (JST)</option>
+              <option value="Australia/Sydney">Australia/Sydney (AET)</option>
+            </select>
+          </div>
+
+          <div class="form-row two">
+            <div class="field">
+              <label for="schedDelayVal">Delay Between Emails</label>
+              <div class="inline-pair">
+                <input id="schedDelayVal" type="number" min="5" max="1440" value="30" required class="text-input" />
+                <select id="schedDelayUnit" class="select-input unit-select">
+                  <option value="sec" selected>Seconds</option>
+                  <option value="min">Minutes</option>
+                </select>
+              </div>
+            </div>
+            <div class="field">
+              <label for="schedCount">How Many Emails to Send</label>
+              <input id="schedCount" type="number" min="1" max="5000" value="25" required class="text-input" />
+            </div>
+          </div>
+
+          <div class="preset-row">
+            <span class="micro-label">QUICK DELAY:</span>
+            <button type="button" class="preset-btn" data-val="15" data-unit="sec">15s</button>
+            <button type="button" class="preset-btn" data-val="30" data-unit="sec">30s</button>
+            <button type="button" class="preset-btn" data-val="1" data-unit="min">1m</button>
+            <button type="button" class="preset-btn" data-val="2" data-unit="min">2m</button>
+            <button type="button" class="preset-btn" data-val="5" data-unit="min">5m</button>
+          </div>
+
+          <div class="form-row two">
+            <div class="field">
+              <label for="schedStartRow">Start From Row # (1-based)</label>
+              <input id="schedStartRow" type="number" min="1" value="1" required class="text-input" />
+            </div>
+            <div class="field">
+              <label class="micro-label">EXECUTION MODE</label>
+              <div id="schedModeInfo" class="mode-badge">Batch self-chaining (~4.25 min chunks)</div>
+            </div>
+          </div>
+
+          <label class="checkbox-inline">
+            <input id="schedSkipSent" type="checkbox" checked />
+            <span>Skip duplicates &amp; recipients already SENT in this pipeline</span>
+          </label>
+
+          <div id="schedSummaryBox" class="summary-box"></div>
+          <div class="setup-note" style="margin:0">
+            <strong>Timing note:</strong> Google Apps Script triggers are best-effort and typically run within <strong>±1–5 minutes</strong> of the selected time (exact-second delivery is not guaranteed). Long delays in one campaign will not postpone another campaign's earlier emails.
+          </div>
+          <div id="schedQuotaWarning" class="warning-box hidden"></div>
+
+          <div class="modal-footer">
+            <button id="cancelScheduleBtn" class="btn btn-secondary" type="button">Cancel</button>
+            <button id="confirmScheduleBtn" class="btn btn-primary" type="submit">Confirm Schedule Send</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Import CSV Modal -->
+    <div id="importModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="importModalTitle">
+      <div class="modal-card modal-sm">
+        <div class="modal-header">
+          <h2 id="importModalTitle" class="panel-title">Import CSV into Google Sheet</h2>
+          <button id="closeImportModalBtn" class="btn btn-ghost btn-sm" type="button">✕</button>
+        </div>
+        <form id="importForm" class="stack-form">
+          <div class="field">
+            <label for="importName">Pipeline Name</label>
+            <input id="importName" type="text" required class="text-input" placeholder="e.g. Imported Leads" />
+          </div>
+          <div class="field">
+            <label for="importMode">Import Mode</label>
+            <select id="importMode" class="select-input">
+              <option value="replace">Create / Replace pipeline rows</option>
+              <option value="append">Append to existing pipeline (same name)</option>
+            </select>
+          </div>
+          <div id="importPreviewMeta" class="summary-box"></div>
+          <div class="modal-footer">
+            <button id="cancelImportBtn" class="btn btn-secondary" type="button">Cancel</button>
+            <button id="confirmImportBtn" class="btn btn-primary" type="submit">Upload to Google Sheet</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Confirm Delete Modal -->
+    <div id="confirmModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle">
+      <div class="modal-card modal-sm">
+        <div class="modal-header">
+          <h2 id="confirmModalTitle" class="panel-title">Confirm Action</h2>
+          <button id="closeConfirmModalBtn" class="btn btn-ghost btn-sm" type="button">✕</button>
+        </div>
+        <p id="confirmModalBody" class="muted" style="margin:0 0 14px"></p>
+        <div class="modal-footer">
+          <button id="cancelConfirmBtn" class="btn btn-secondary" type="button">Cancel</button>
+          <button id="okConfirmBtn" class="btn btn-danger-ghost" type="button">Confirm Delete</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <script src="dashboard.js"></script>
+  </body>
+</html>

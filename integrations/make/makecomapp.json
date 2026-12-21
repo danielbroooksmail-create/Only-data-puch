@@ -1,0 +1,39 @@
+{
+  "name": "ledgerops-console",
+  "label": "LedgerOps",
+  "description": "Automate leads, accounts, pipeline records, forms, and custom events with LedgerOps Console.",
+  "theme": "#0F172A",
+  "language": "en",
+  "countries": [],
+  "private": true,
+  "connection": "connection.json",
+  "base": "base.json",
+  "webhooks": [
+    "webhooks/main-webhook.json"
+  ],
+  "modules": {
+    "triggers": [
+      "modules/watchNewLead.json",
+      "modules/watchUpdatedLead.json",
+      "modules/watchNewAccount.json",
+      "modules/watchNewPipelineRecord.json",
+      "modules/watchUpdatedPipelineRecord.json",
+      "modules/watchNewFormSubmission.json",
+      "modules/watchNewCustomEvent.json"
+    ],
+    "actions": [
+      "modules/createLead.json",
+      "modules/updateLead.json",
+      "modules/deleteLead.json",
+      "modules/createAccount.json",
+      "modules/createPipelineRecord.json",
+      "modules/updatePipelineRecord.json",
+      "modules/createCustomEvent.json"
+    ],
+    "searches": [
+      "modules/findLead.json",
+      "modules/findAccount.json",
+      "modules/findPipelineRecord.json"
+    ]
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "name": "watchUpdatedLead",
+  "label": "Watch Updated Leads",
+  "description": "Triggers immediately when a lead record is updated in LedgerOps Console.",
+  "type": "instant_trigger",
+  "webhook": "ledgerops-events-webhook",
+  "parameters": [
+    {
+      "name": "event",
+      "type": "hidden",
+      "default": "lead.updated"
+    }
+  ],
+  "interface": [
+    { "name": "id", "type": "text", "label": "Event ID" },
+    { "name": "event", "type": "text", "label": "Event Name" },
+    { "name": "timestamp", "type": "date", "label": "Timestamp" },
+    { "name": "data", "type": "collection", "label": "Updated Lead Fields" }
+  ]
+}

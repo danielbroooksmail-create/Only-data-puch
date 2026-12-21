@@ -1,0 +1,28 @@
+{
+  "name": "updateLead",
+  "label": "Update a Lead",
+  "description": "Updates fields on an existing sales pipeline lead.",
+  "type": "action",
+  "communication": {
+    "url": "/v1/leads/{{parameters.id}}",
+    "method": "PATCH",
+    "body": {
+      "name": "{{parameters.name}}",
+      "stage": "{{parameters.stage}}",
+      "contacts": "{{parameters.contacts}}",
+      "priority": "{{parameters.priority}}",
+      "dealSize": "{{parameters.dealSize}}"
+    },
+    "response": {
+      "output": "{{body}}"
+    }
+  },
+  "expect": [
+    { "name": "id", "type": "text", "label": "Lead ID", "required": true },
+    { "name": "name", "type": "text", "label": "Lead Name" },
+    { "name": "stage", "type": "text", "label": "Stage" },
+    { "name": "contacts", "type": "text", "label": "Contact" },
+    { "name": "priority", "type": "text", "label": "Priority" },
+    { "name": "dealSize", "type": "text", "label": "Deal Size" }
+  ]
+}

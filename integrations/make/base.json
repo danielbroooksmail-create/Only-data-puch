@@ -1,0 +1,20 @@
+{
+  "baseUrl": "{{connection.baseUrl}}/api/integrations",
+  "headers": {
+    "Authorization": "Bearer {{connection.accessToken}}",
+    "Content-Type": "application/json",
+    "Accept": "application/json"
+  },
+  "response": {
+    "error": {
+      "message": "[{{statusCode}}] {{body.error || body.error_description || 'LedgerOps API request failed'}}"
+    }
+  },
+  "log": {
+    "sanitize": [
+      "request.headers.authorization",
+      "request.body.client_secret",
+      "request.body.refresh_token"
+    ]
+  }
+}

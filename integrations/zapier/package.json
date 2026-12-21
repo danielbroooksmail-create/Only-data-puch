@@ -1,0 +1,23 @@
+{
+  "name": "ledgerops-zapier-integration",
+  "version": "1.0.0",
+  "description": "Zapier Platform CLI integration for LedgerOps Console",
+  "main": "lib/index.js",
+  "scripts": {
+    "build": "tsc",
+    "test": "jest",
+    "push": "npm run build && zapier push"
+  },
+  "dependencies": {
+    "zapier-platform-core": "^15.10.0"
+  },
+  "devDependencies": {
+    "@types/jest": "^29.5.12",
+    "@types/node": "^20.11.0",
+    "jest": "^29.7.0",
+    "typescript": "^5.4.5"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

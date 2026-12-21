@@ -1,0 +1,105 @@
+import type { IntegrationProviderId, IntegrationRegistryEntry } from './types.ts';
+
+export const INTEGRATION_REGISTRY: Record<
+  IntegrationProviderId,
+  IntegrationRegistryEntry
+> = {
+  wordpress: {
+    id: 'wordpress',
+    name: 'WordPress',
+    category: 'Custom PHP Plugin',
+    shortDesc: 'Connect WordPress sites using our dedicated plugin and single-use pairing codes.',
+    authType: 'Short-lived pairing exchange + HMAC-SHA256 site signature',
+    supportsTriggers: [
+      'Form Submitted (Contact Form 7, WPForms, Gravity Forms)',
+      'Lead Synced',
+      'Site Metadata Synced',
+      'WooCommerce Order Created (Optional Adapter)',
+    ],
+    supportsActions: [
+      'Register WordPress Site',
+      'Verify Connection Health',
+      'Revoke Site Credentials',
+    ],
+    supportsSearches: [],
+    sourceDirectory: 'integrations/wordpress-plugin/ledgerops-connector',
+  },
+  'google-tag-manager': {
+    id: 'google-tag-manager',
+    name: 'Google Tag Manager',
+    category: 'Tracking Script',
+    shortDesc: 'Install our lightweight tracking script via a single GTM Custom HTML tag.',
+    authType: 'Public Site ID validation + origin/rate/duplicate protection',
+    supportsTriggers: [
+      'Page Views',
+      'Form Submissions (Opt-in)',
+      'Lead Generation Events',
+      'Conversion Events',
+      'Custom JS API Events',
+    ],
+    supportsActions: [],
+    supportsSearches: [],
+    sourceDirectory: 'server.ts (/integration/tracking.js)',
+  },
+  make: {
+    id: 'make',
+    name: 'Make',
+    category: 'Custom App (OAuth 2.0)',
+    shortDesc: 'Connect Make scenarios using our custom OAuth 2.0 app, instant webhooks, and actions.',
+    authType: 'OAuth 2.0 Authorization Code + Bearer Token',
+    supportsTriggers: [
+      'New Lead',
+      'Updated Lead',
+      'New Account',
+      'New Pipeline Record',
+      'Updated Pipeline Record',
+      'New Form Submission',
+      'New Custom Event',
+    ],
+    supportsActions: [
+      'Create Lead',
+      'Update Lead',
+      'Delete Lead',
+      'Create Account',
+      'Create Pipeline Record',
+      'Update Pipeline Record',
+      'Create Custom Event',
+    ],
+    supportsSearches: ['Find Lead', 'Find Account', 'Find Pipeline Record'],
+    sourceDirectory: 'integrations/make',
+  },
+  zapier: {
+    id: 'zapier',
+    name: 'Zapier',
+    category: 'Platform CLI App (OAuth 2.0)',
+    shortDesc: 'Automate Zaps with our Zapier Platform app, instant triggers, actions, and searches.',
+    authType: 'OAuth 2.0 Authorization Code + Refresh Token',
+    supportsTriggers: [
+      'New Lead',
+      'Updated Lead',
+      'New Account',
+      'New Pipeline Record',
+      'Updated Pipeline Record',
+      'New Form Submission',
+      'New Custom Event',
+    ],
+    supportsActions: [
+      'Create Lead',
+      'Update Lead',
+      'Delete Lead',
+      'Create Account',
+      'Create Pipeline Record',
+      'Update Pipeline Record',
+      'Create Custom Event',
+    ],
+    supportsSearches: ['Find Lead', 'Find Account', 'Find Pipeline Record'],
+    sourceDirectory: 'integrations/zapier',
+  },
+};
+
+export const ORDERED_INTEGRATION_IDS: IntegrationProviderId[] = [
+  'wordpress',
+  'google-tag-manager',
+  'make',
+  'zapier',
+];

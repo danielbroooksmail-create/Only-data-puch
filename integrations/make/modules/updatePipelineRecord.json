@@ -1,0 +1,28 @@
+{
+  "name": "updatePipelineRecord",
+  "label": "Update a Pipeline Record",
+  "description": "Updates cell values on an existing pipeline sheet record.",
+  "type": "action",
+  "communication": {
+    "url": "/v1/pipeline-records/{{parameters.id}}",
+    "method": "PATCH",
+    "body": {
+      "sheetId": "{{parameters.sheetId || 'sales'}}",
+      "name": "{{parameters.name}}",
+      "stage": "{{parameters.stage}}",
+      "contacts": "{{parameters.contacts}}",
+      "dealSize": "{{parameters.dealSize}}"
+    },
+    "response": {
+      "output": "{{body}}"
+    }
+  },
+  "expect": [
+    { "name": "id", "type": "text", "label": "Record ID", "required": true },
+    { "name": "sheetId", "type": "text", "label": "Pipeline Sheet ID", "default": "sales", "required": true },
+    { "name": "name", "type": "text", "label": "Record Name" },
+    { "name": "stage", "type": "text", "label": "Stage" },
+    { "name": "contacts", "type": "text", "label": "Contacts" },
+    { "name": "dealSize", "type": "text", "label": "Deal Size" }
+  ]
+}

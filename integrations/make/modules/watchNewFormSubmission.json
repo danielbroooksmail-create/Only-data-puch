@@ -1,0 +1,20 @@
+{
+  "name": "watchNewFormSubmission",
+  "label": "Watch New Form Submissions",
+  "description": "Triggers immediately when a WordPress or GTM tracking form submission is received.",
+  "type": "instant_trigger",
+  "webhook": "ledgerops-events-webhook",
+  "parameters": [
+    {
+      "name": "event",
+      "type": "hidden",
+      "default": "form.submitted"
+    }
+  ],
+  "interface": [
+    { "name": "id", "type": "text", "label": "Event ID" },
+    { "name": "source", "type": "text", "label": "Source" },
+    { "name": "timestamp", "type": "date", "label": "Timestamp" },
+    { "name": "data", "type": "collection", "label": "Form Payload" }
+  ]
+}

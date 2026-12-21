@@ -1,0 +1,33 @@
+{
+  "name": "findPipelineRecord",
+  "label": "Find a Pipeline Record",
+  "description": "Searches records inside a specified LedgerOps pipeline sheet.",
+  "type": "search",
+  "communication": {
+    "url": "/v1/pipeline-records",
+    "method": "GET",
+    "qs": {
+      "sheetId": "{{parameters.sheetId || 'sales'}}",
+      "q": "{{parameters.query}}"
+    },
+    "response": {
+      "iterate": "{{body}}",
+      "output": "{{item}}"
+    }
+  },
+  "expect": [
+    {
+      "name": "sheetId",
+      "type": "text",
+      "label": "Pipeline Sheet ID",
+      "default": "sales",
+      "required": true
+    },
+    {
+      "name": "query",
+      "type": "text",
+      "label": "Search Query",
+      "required": false
+    }
+  ]
+}

@@ -1,0 +1,105 @@
+{
+  "type": "oauth2",
+  "label": "LedgerOps OAuth 2.0",
+  "parameters": [
+    {
+      "name": "baseUrl",
+      "type": "url",
+      "label": "LedgerOps Application URL",
+      "required": true,
+      "help": "Base URL of your LedgerOps Console instance (https://your-domain.com)."
+    },
+    {
+      "name": "clientId",
+      "type": "text",
+      "label": "OAuth Client ID",
+      "required": true
+    },
+    {
+      "name": "clientSecret",
+      "type": "password",
+      "label": "OAuth Client Secret",
+      "required": true
+    }
+  ],
+  "communication": {
+    "authorize": {
+      "url": "{{parameters.baseUrl}}/api/oauth/authorize",
+      "qs": {
+        "response_type": "code",
+        "client_id": "{{parameters.clientId}}",
+        "redirect_uri": "{{oauth.redirectUri}}",
+        "scope": "leads:read leads:write accounts:read accounts:write pipeline:read pipeline:write events:write webhooks:manage"
+      }
+    },
+    "token": {
+      "url": "{{parameters.baseUrl}}/api/oauth/token",
+      "method": "POST",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": {
+        "grant_type": "authorization_code",
+        "code": "{{parameters.code}}",
+        "client_id": "{{parameters.clientId}}",
+        "client_secret": "{{parameters.clientSecret}}",
+        "redirect_uri": "{{oauth.redirectUri}}"
+      },
+      "type": "urlencoded",
+      "response": {
+        "data": {
+          "accessToken": "{{body.access_token}}",
+          "refreshToken": "{{body.refresh_token}}",
+          "expires": "{{addSeconds(now, body.expires_in)}}"
+        }
+      }
+    },
+    "refresh": {
+      "condition": "{{data.expires < addMinutes(now, 5)}}",
+      "url": "{{parameters.baseUrl}}/api/oauth/token",
+      "method": "POST",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": {
+        "grant_type": "refresh_token",
+        "refresh_token": "{{data.refreshToken}}",
+        "client_id": "{{parameters.clientId}}",
+        "client_secret": "{{parameters.clientSecret}}"
+      },
+      "type": "urlencoded",
+      "response": {
+        "data": {
+          "accessToken": "{{body.access_token}}",
+          "refreshToken": "{{body.refresh_token}}",
+          "expires": "{{addSeconds(now, body.expires_in)}}"
+        }
+      }
+    },
+    "info": {
+      "url": "{{parameters.baseUrl}}/api/integrations/oauth/me",
+      "method": "GET",
+      "headers": {
+        "Authorization": "Bearer {{connection.accessToken}}"
+      },
+      "response": {
+        "uid": "{{body.clientId}}",
+        "metadata": {
+          "type": "text",
+          "value": "{{body.workspace}} ({{body.provider}})"
+        }
+      }
+    },
+    "invalidate": {
+      "url": "{{parameters.baseUrl}}/api/oauth/revoke",
+      "method": "POST",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": {
+        "token": "{{connection.accessToken}}"
+      },
+      "type": "urlencoded"
+    }
+  }
+}
