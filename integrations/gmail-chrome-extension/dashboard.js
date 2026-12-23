@@ -12,9 +12,13 @@
 
 const STORAGE_KEYS = {
   ACCOUNTS: 'ledgeropsAccounts',
-  THEME: 'ledgeropsTheme',
   DRAFTS: 'ledgeropsDrafts',
+  SIDEBAR_COLLAPSED: 'ledgeropsSidebarCollapsed',
 };
+
+const DEFAULT_FREE_GMAIL_DAILY_LIMIT = 90;
+const DEFAULT_WORKSPACE_DAILY_LIMIT = 1500;
+const MAX_CONFIGURED_DAILY_LIMIT = 2000;
 
 const HEALTH_CHECK_CONCURRENCY = 5;
 const EXEC_PATH_RE = /^(?:\/a\/macros\/[A-Za-z0-9.-]+)?\/macros\/s\/[A-Za-z0-9_-]{10,}\/exec$/;
@@ -42,6 +46,9 @@ const state = {
   pendingConfirmAction: null,
   pendingScheduleRequestId: '',
   batchTesting: false,
+  quotaEditEmail: '',
+  sidebarCollapsed: false,
+  mobileSidebarOpen: false,
 };
 
 // ---------------------------------------------------------------------------
@@ -144,6 +151,57 @@ function getAccountStatus(acct) {
   return 'Not verified';
 }
 
+function normalizeAccountType(raw) {
+  return raw === 'workspace' ? 'workspace' : 'free_gmail';
+}
+
+function getDefaultDailyLimit(accountType) {
+  return normalizeAccountType(accountType) === 'workspace'
+    ? DEFAULT_WORKSPACE_DAILY_LIMIT
+    : DEFAULT_FREE_GMAIL_DAILY_LIMIT;
+}
+
+function normalizeDailyLimit(raw, accountType) {
+  const num = Number(raw);
+  if (Number.isFinite(num) && num >= 1) {
+    return Math.min(MAX_CONFIGURED_DAILY_LIMIT, Math.max(1, Math.floor(num)));
+  }
+  return getDefaultDailyLimit(accountType);
+}
+
+function getEffectiveRemainingQuota(acct, upstreamQuota) {
+  const type = normalizeAccountType(acct && acct.accountType);
+  const dailyLimit = normalizeDailyLimit(acct && acct.dailyLimit, type);
+  const upstream =
+    typeof upstreamQuota === 'number' && Number.isFinite(upstreamQuota)
+      ? Math.max(0, Math.floor(upstreamQuota))
+      : typeof (acct && acct.lastQuota) === 'number' && Number.isFinite(acct.lastQuota)
+        ? Math.max(0, Math.floor(acct.lastQuota))
+        : null;
+  if (upstream === null) return { dailyLimit, accountType: type, upstream: null, effective: null };
+  return {
+    dailyLimit,
+    accountType: type,
+    upstream,
+    effective: Math.min(upstream, dailyLimit),
+  };
+}
+
+function parseEmailList(raw) {
+  const parts = String(raw || '').split(/[,;\n\r]+/);
+  const seen = new Set();
+  const out = [];
+  parts.forEach((p) => {
+    const clean = p.trim();
+    if (!clean || !isValidEmail(clean)) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(clean);
+  });
+  return out;
+}
+
 function makeClientRequestId() {
   const bytes = new Uint8Array(12);
   crypto.getRandomValues(bytes);
@@ -197,17 +255,39 @@ async function runWithConcurrency(items, limit, workerFn) {
 async function loadStorage() {
   const data = await chrome.storage.local.get([
     STORAGE_KEYS.ACCOUNTS,
-    STORAGE_KEYS.THEME,
     STORAGE_KEYS.DRAFTS,
+    STORAGE_KEYS.SIDEBAR_COLLAPSED,
   ]);
   state.accounts = data[STORAGE_KEYS.ACCOUNTS] || {};
   state.drafts = data[STORAGE_KEYS.DRAFTS] || {};
-  if (data[STORAGE_KEYS.THEME] === 'dark') {
-    document.body.classList.add('dark');
-  }
+  state.sidebarCollapsed = Boolean(data[STORAGE_KEYS.SIDEBAR_COLLAPSED]);
+  applySidebarState();
   if (!state.activeEmail && !state.ambiguousDetection) {
     const keys = Object.keys(state.accounts).sort();
     if (keys.length > 0) state.activeEmail = keys[0];
+  }
+}
+
+function isMobileViewport() {
+  return window.innerWidth <= 900;
+}
+
+function applySidebarState() {
+  const appEl = $('app');
+  const backdrop = $('sidebarBackdrop');
+  const mobile = isMobileViewport();
+  if (appEl) {
+    appEl.classList.toggle('sidebar-collapsed', Boolean(state.sidebarCollapsed));
+    appEl.classList.toggle('mobile-sidebar-open', mobile && Boolean(state.mobileSidebarOpen));
+  }
+  if (backdrop) {
+    backdrop.classList.toggle('hidden', !(mobile && state.mobileSidebarOpen));
+  }
+  const btn = $('sidebarToggleBtn');
+  if (btn) {
+    const isOpen = mobile ? state.mobileSidebarOpen : !state.sidebarCollapsed;
+    btn.title = isOpen ? 'Collapse sidebar' : 'Expand sidebar';
+    btn.setAttribute('aria-expanded', String(isOpen));
   }
 }
 
@@ -221,6 +301,10 @@ async function saveCurrentDraft() {
     campaignName: $('composeCampaignName').value,
     senderName: $('composeSenderName').value,
     replyTo: $('composeReplyTo').value,
+    ccCol: $('composeCcCol').value,
+    bccCol: $('composeBccCol').value,
+    ccExtra: $('composeCcExtra').value,
+    bccExtra: $('composeBccExtra').value,
     subject: $('composeSubject').value,
     body: $('composeBody').value,
     isHtml: $('composeIsHtml').checked,
@@ -235,6 +319,8 @@ function restoreDraftForActiveAccount() {
   $('composeCampaignName').value = d.campaignName || '';
   $('composeSenderName').value = d.senderName || '';
   $('composeReplyTo').value = d.replyTo || '';
+  $('composeCcExtra').value = d.ccExtra || '';
+  $('composeBccExtra').value = d.bccExtra || '';
   $('composeSubject').value = d.subject || '';
   $('composeBody').value = d.body || '';
   $('composeIsHtml').checked = Boolean(d.isHtml);
@@ -477,11 +563,11 @@ function downloadFile(filename, content, mimeType) {
 // ---------------------------------------------------------------------------
 
 const VIEW_META = {
-  overview: ['Overview', 'Per-account pipelines, charts & serverless scheduling (v2.1)'],
+  overview: ['Overview', 'Per-account pipelines, charts & serverless scheduling (v2.2)'],
   pipelines: ['Pipelines', 'Full spreadsheet view backed by your private Google Sheet'],
   compose: ['Compose & Variables', 'Pick a pipeline to turn every column header into a clickable variable'],
   campaigns: ['Campaigns & Queue', 'Runs automatically on Google servers even when your PC is off'],
-  accounts: ['Accounts & Setup', 'Manage 60+ Gmail accounts with groups, verification & Sync Bundles'],
+  accounts: ['Accounts & Setup', 'Manage Gmail accounts, daily send quotas & verification'],
 };
 
 function switchView(viewId) {
@@ -502,6 +588,10 @@ function switchView(viewId) {
   } else if (viewId === 'accounts') {
     renderAccountsView();
   }
+  if (isMobileViewport() && state.mobileSidebarOpen) {
+    state.mobileSidebarOpen = false;
+    applySidebarState();
+  }
 }
 
 function getFleetStats() {
@@ -518,8 +608,9 @@ function getFleetStats() {
     if (st === 'Disabled') disabled++;
     else if (st === 'Connected') {
       connected++;
-      if (typeof a.lastQuota === 'number') {
-        totalQuota += a.lastQuota;
+      const qInfo = getEffectiveRemainingQuota(a);
+      if (qInfo.effective !== null) {
+        totalQuota += qInfo.effective;
         reliableQuotaCount++;
       }
     } else if (st === 'Authentication failed' || st === 'Network error' || st === 'Deployment error') {
@@ -572,9 +663,10 @@ function renderAccountSelector() {
     const saved = state.accounts[email];
     const grpPrefix = saved && saved.group ? `[${saved.group}] ` : '';
     const disabledTag = saved && saved.enabled === false ? ' [Disabled]' : '';
+    const qInfo = saved ? getEffectiveRemainingQuota(saved) : null;
     const quotaSuffix =
-      saved && saved.enabled !== false && getAccountStatus(saved) === 'Connected' && typeof saved.lastQuota === 'number'
-        ? ` (${saved.lastQuota})`
+      saved && saved.enabled !== false && getAccountStatus(saved) === 'Connected' && qInfo && qInfo.effective !== null
+        ? ` (${qInfo.effective})`
         : '';
     opt.textContent = saved ? `${grpPrefix}${email}${quotaSuffix}${disabledTag}` : `${email} (not linked)`;
     if (email === state.activeEmail) opt.selected = true;
@@ -588,7 +680,8 @@ function renderAccountSelector() {
     $('connectionMeta').textContent = 'Not linked yet';
   } else {
     const st = getAccountStatus(acct);
-    $('connectionMeta').textContent = `${st}${acct.group ? ' • ' + acct.group : ''}${st === 'Connected' && typeof acct.lastQuota === 'number' ? ' • ' + acct.lastQuota + ' left' : ''}`;
+    const qInfo = getEffectiveRemainingQuota(acct);
+    $('connectionMeta').textContent = `${st}${acct.group ? ' • ' + acct.group : ''}${st === 'Connected' && qInfo.effective !== null ? ' • ' + qInfo.effective + '/' + qInfo.dailyLimit + ' cap' : ''}`;
   }
 }
 
@@ -614,8 +707,8 @@ async function loadSnapshot({ quiet = false } = {}) {
     renderCampaigns();
     setBanner(
       emailAtStart
-        ? `Account <strong>${escapeHtml(emailAtStart)}</strong> is not linked yet. Open <strong>Accounts &amp; Setup</strong> to link or import a Sync Bundle.`
-        : 'Welcome! Go to <strong>Accounts &amp; Setup</strong> to link or import your Gmail accounts.'
+        ? `Account <strong>${escapeHtml(emailAtStart)}</strong> is not linked yet. Open <strong>Accounts &amp; Setup</strong> to link it.`
+        : 'Welcome! Go to <strong>Accounts &amp; Setup</strong> to link your Gmail accounts.'
     );
     return;
   }
@@ -657,10 +750,12 @@ async function loadSnapshot({ quiet = false } = {}) {
     await saveAccounts();
     setBanner('');
 
-    const q = Number(snap.remainingQuota ?? 0);
-    const pctRef = Math.max(100, q);
+    const qInfo = getEffectiveRemainingQuota(acct, snap.remainingQuota);
+    const q = qInfo.effective ?? 0;
+    const pctRef = Math.max(1, qInfo.dailyLimit);
     $('sidebarQuota').textContent = `${q} left today`;
     $('sidebarQuotaBar').style.width = `${Math.max(0, Math.min(100, Math.round((q / pctRef) * 100)))}%`;
+    $('totalFleetQuotaHint').textContent = `Cap: ${qInfo.dailyLimit}/day • Google: ${qInfo.upstream ?? '—'}`;
     const safeSheet = safeHttpsUrl(snap.sheetUrl);
     if (safeSheet) {
       $('openSheetLink').href = safeSheet;
@@ -737,9 +832,11 @@ function renderOverview() {
   $('kpiLeads').textContent = String(totalLeads);
   $('kpiSentPending').textContent = `${totalSent} / ${totalPending}`;
   $('kpiFailedSub').textContent = `${totalFailed} failed`;
-  $('kpiQuota').textContent = snap ? String(snap.remainingQuota) : '—';
+  const activeAcct = getActiveAccount();
+  const qInfo = snap && activeAcct ? getEffectiveRemainingQuota(activeAcct, snap.remainingQuota) : null;
+  $('kpiQuota').textContent = qInfo && qInfo.effective !== null ? `${qInfo.effective} / ${qInfo.dailyLimit}` : '—';
   $('kpiTriggersSub').textContent = snap
-    ? `${snap.activeTriggers || 0} active cloud trigger(s)`
+    ? `${snap.activeTriggers || 0} active cloud trigger(s) • Google: ${snap.remainingQuota}`
     : 'Not connected';
 
   const pBox = $('pipelineChart');
@@ -1037,6 +1134,16 @@ function populateComposeSelectors() {
     eSel.value = guessed;
   }
 
+  const ccSel = $('composeCcCol');
+  const bccSel = $('composeBccCol');
+  const prevCc = ccSel.value || (savedDraft && savedDraft.ccCol) || '';
+  const prevBcc = bccSel.value || (savedDraft && savedDraft.bccCol) || '';
+  const optHtml = '<option value="">None</option>' + headers.map((h) => `<option value="${escapeHtml(h)}">${escapeHtml(h)}</option>`).join('');
+  ccSel.innerHTML = optHtml;
+  bccSel.innerHTML = optHtml;
+  ccSel.value = prevCc && headers.includes(prevCc) ? prevCc : '';
+  bccSel.value = prevBcc && headers.includes(prevBcc) ? prevBcc : '';
+
   const chips = $('variableChips');
   if (headers.length === 0) {
     chips.innerHTML = '<span class="muted">No columns in selected pipeline.</span>';
@@ -1078,11 +1185,17 @@ function updatePreview() {
   const bodyTpl = $('composeBody').value;
   const isHtml = $('composeIsHtml').checked;
   const emailCol = $('composeEmailCol').value;
+  const ccCol = $('composeCcCol').value;
+  const bccCol = $('composeBccCol').value;
+  const ccExtra = $('composeCcExtra').value;
+  const bccExtra = $('composeBccExtra').value;
   const warnBox = $('unresolvedVarsWarn');
 
   if (!p || p.rows.length === 0) {
     $('previewRowMeta').textContent = 'Row 0 of 0';
     $('previewTo').textContent = '—';
+    $('previewCcLine').classList.add('hidden');
+    $('previewBccLine').classList.add('hidden');
     $('previewSubject').textContent = subjectTpl || '—';
     $('previewBodyText').textContent = bodyTpl || 'Select a pipeline with rows to preview.';
     $('previewBodyText').classList.remove('hidden');
@@ -1096,6 +1209,21 @@ function updatePreview() {
   const row = p.rows[idx].cells;
   $('previewRowMeta').textContent = `Row ${idx + 1} of ${p.rows.length}`;
   $('previewTo').textContent = row[emailCol] || '(empty)';
+
+  const ccRaw = [
+    ccExtra ? applyVariables(ccExtra, row, { htmlEscapeValues: false }).text : '',
+    ccCol ? String(row[ccCol] || '') : '',
+  ].filter(Boolean).join(',');
+  const bccRaw = [
+    bccExtra ? applyVariables(bccExtra, row, { htmlEscapeValues: false }).text : '',
+    bccCol ? String(row[bccCol] || '') : '',
+  ].filter(Boolean).join(',');
+  const ccList = parseEmailList(ccRaw);
+  const bccList = parseEmailList(bccRaw);
+  $('previewCcLine').classList.toggle('hidden', ccList.length === 0);
+  $('previewCc').textContent = ccList.join(', ');
+  $('previewBccLine').classList.toggle('hidden', bccList.length === 0);
+  $('previewBcc').textContent = bccList.join(', ');
 
   const subjRes = applyVariables(subjectTpl, row, { htmlEscapeValues: false });
   const bodyRes = applyVariables(bodyTpl, row, { htmlEscapeValues: isHtml });
@@ -1225,10 +1353,20 @@ function updateScheduleSummary() {
     `Target start (${escapeHtml(tzLabel)}): <strong>${escapeHtml(startDate.toLocaleString(undefined, { timeZone: tzLabel }))}</strong><br>` +
     `UTC start: <strong>${escapeHtml(startDate.toISOString())}</strong> • Est. finish: <strong>${escapeHtml(endDate.toISOString())}</strong>`;
 
-  const remainingQuota = Number((state.snapshot && state.snapshot.remainingQuota) ?? 0);
+  const activeAcct = getActiveAccount();
+  const qInfo = state.snapshot && activeAcct ? getEffectiveRemainingQuota(activeAcct, state.snapshot.remainingQuota) : null;
+  const ccCol = $('composeCcCol').value;
+  const bccCol = $('composeBccCol').value;
+  const ccExtra = $('composeCcExtra').value;
+  const bccExtra = $('composeBccExtra').value;
+  const sampleRecipients = validRows.slice(0, actualCount).reduce((sum, r) => {
+    const ccRaw = [ccExtra ? applyVariables(ccExtra, r.cells).text : '', ccCol ? String(r.cells[ccCol] || '') : ''].filter(Boolean).join(',');
+    const bccRaw = [bccExtra ? applyVariables(bccExtra, r.cells).text : '', bccCol ? String(r.cells[bccCol] || '') : ''].filter(Boolean).join(',');
+    return sum + 1 + parseEmailList(ccRaw).length + parseEmailList(bccRaw).length;
+  }, 0);
   const warnEl = $('schedQuotaWarning');
-  if (state.snapshot && actualCount > remainingQuota) {
-    warnEl.textContent = `Heads up: You have ${remainingQuota} recipients left today on this Gmail account. The script will pause cleanly when quota runs out and automatically retry on a rolling window (default ~60 min checks).`;
+  if (qInfo && qInfo.effective !== null && sampleRecipients > qInfo.effective) {
+    warnEl.textContent = `Heads up: This batch targets ${sampleRecipients} total recipient(s) (To + Cc + Bcc), exceeding your remaining limit of ${qInfo.effective} today (configured cap: ${qInfo.dailyLimit}/day, Google: ${qInfo.upstream}).`;
     warnEl.classList.remove('hidden');
   } else {
     warnEl.classList.add('hidden');
@@ -1292,6 +1430,10 @@ async function submitScheduleSend(e) {
       pipelineId: state.pipelineData.id,
       pipelineName: state.pipelineData.name,
       emailColumn: emailCol,
+      ccColumn: $('composeCcCol').value || '',
+      bccColumn: $('composeBccCol').value || '',
+      ccTemplate: $('composeCcExtra').value.trim(),
+      bccTemplate: $('composeBccExtra').value.trim(),
       subjectTemplate: $('composeSubject').value,
       bodyTemplate: $('composeBody').value,
       isHtml: $('composeIsHtml').checked,
@@ -1381,6 +1523,7 @@ function renderCampaigns() {
             ${canPause ? `<button type="button" class="btn btn-secondary btn-sm" data-action="pause" data-id="${escapeHtml(c.id)}">Pause</button>` : ''}
             ${canResume ? `<button type="button" class="btn btn-primary btn-sm" data-action="resume" data-id="${escapeHtml(c.id)}">Resume</button>` : ''}
             ${canCancel ? `<button type="button" class="btn btn-danger-ghost btn-sm" data-action="cancel" data-id="${escapeHtml(c.id)}">Cancel</button>` : ''}
+            <button type="button" class="btn btn-danger-ghost btn-sm" data-action="delete" data-name="${escapeHtml(c.name)}" data-id="${escapeHtml(c.id)}">Delete</button>
           </div>
         </div>
         ${c.lastError ? `<div class="muted" style="color:var(--err)">Last error: ${escapeHtml(c.lastError)}</div>` : ''}
@@ -1436,6 +1579,18 @@ function renderCampaigns() {
             },
             'Cancel Campaign'
           );
+        } else if (action === 'delete') {
+          const cName = btn.dataset.name || campaignId;
+          openConfirmModal(
+            'Delete Campaign Permanently?',
+            `Delete "${cName}" and all of its queue rows from your Google Sheet? Any unsent PENDING items will be removed and will not send. Note: redeploy Code.gs v2.2 if prompted.`,
+            async () => {
+              await gasCall('deleteCampaign', { campaignId });
+              showToast(`Deleted campaign "${cName}".`);
+              await loadSnapshot({ quiet: true });
+            },
+            'Delete Campaign'
+          );
         }
       } catch (err) {
         if (err && err.code === 'LOCK_TIMEOUT_QUEUED_INTENT') {
@@ -1488,7 +1643,7 @@ async function openCampaignLogs(campaignId) {
 }
 
 // ---------------------------------------------------------------------------
-// Accounts & Setup View (60+ Accounts Scale, Sync Bundle v2.1)
+// Accounts & Setup View
 // ---------------------------------------------------------------------------
 
 function getFilteredAccounts() {
@@ -1525,7 +1680,7 @@ function renderAccountsView() {
   $('savedAccountsCount').textContent = `${filtered.length}${filtered.length !== stats.total ? ' of ' + stats.total : ''}`;
   const list = $('savedAccountsList');
   if (filtered.length === 0) {
-    list.innerHTML = `<div class="empty-state">${stats.total === 0 ? 'No Gmail accounts linked yet. Add one or import a Sync Bundle above.' : 'No accounts match your search/group filter.'}</div>`;
+    list.innerHTML = `<div class="empty-state">${stats.total === 0 ? 'No Gmail accounts linked yet. Add one above.' : 'No accounts match your search/group filter.'}</div>`;
   } else {
     list.innerHTML = filtered
       .map((a) => {
@@ -1536,7 +1691,9 @@ function renderAccountsView() {
             : st === 'Not verified' || st === 'Disabled' || st === 'Verification pending'
               ? 'health-warn'
               : 'health-err';
-        const statusHtml = `<span class="${cls}">${escapeHtml(st)}${st === 'Connected' && typeof a.lastQuota === 'number' ? ' • ' + a.lastQuota + ' left' : ''}</span>${a.lastError ? ` — ${escapeHtml(a.lastError.slice(0, 70))}` : ''}`;
+        const qInfo = getEffectiveRemainingQuota(a);
+        const typeLabel = qInfo.accountType === 'workspace' ? 'Workspace' : 'Free Gmail';
+        const statusHtml = `<span class="${cls}">${escapeHtml(st)}${st === 'Connected' && qInfo.effective !== null ? ' • ' + qInfo.effective + ' left (Cap: ' + qInfo.dailyLimit + '/day • ' + typeLabel + ')' : ' • Cap: ' + qInfo.dailyLimit + '/day (' + typeLabel + ')'}</span>${a.lastError ? ` — ${escapeHtml(a.lastError.slice(0, 70))}` : ''}`;
         const isDisabled = a.enabled === false;
         return `<div class="account-row ${isDisabled ? 'disabled' : ''}">
           <div style="min-width:0">
@@ -1549,6 +1706,7 @@ function renderAccountsView() {
           </div>
           <div class="toolbar-group">
             <button type="button" class="btn btn-secondary btn-sm" data-use="${escapeHtml(a.email)}">Use</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-quota="${escapeHtml(a.email)}">Quota</button>
             <button type="button" class="btn btn-secondary btn-sm" data-toggle="${escapeHtml(a.email)}">${isDisabled ? 'Enable' : 'Disable'}</button>
             <button type="button" class="btn btn-secondary btn-sm" data-edit="${escapeHtml(a.email)}">Edit</button>
             <button type="button" class="btn btn-danger-ghost btn-sm" data-remove="${escapeHtml(a.email)}">Remove</button>
@@ -1563,6 +1721,9 @@ function renderAccountsView() {
         await loadSnapshot();
         switchView('overview');
       });
+    });
+    list.querySelectorAll('button[data-quota]').forEach((b) => {
+      b.addEventListener('click', () => openQuotaModal(b.dataset.quota));
     });
     list.querySelectorAll('button[data-toggle]').forEach((b) => {
       b.addEventListener('click', async () => {
@@ -1583,6 +1744,8 @@ function renderAccountsView() {
         if (!a) return;
         $('acctEmail').value = a.email;
         $('acctGroup').value = a.group || '';
+        $('acctType').value = normalizeAccountType(a.accountType);
+        $('acctDailyLimit').value = String(normalizeDailyLimit(a.dailyLimit, a.accountType));
         $('acctUrl').value = a.url;
         $('acctToken').value = a.token;
       });
@@ -1618,10 +1781,65 @@ function renderAccountsView() {
   }).join('');
 }
 
+function openQuotaModal(email) {
+  const acct = state.accounts[email];
+  if (!acct) return;
+  state.quotaEditEmail = email;
+  const type = normalizeAccountType(acct.accountType);
+  const dailyLimit = normalizeDailyLimit(acct.dailyLimit, type);
+  $('quotaModalEmail').textContent = email;
+  $('quotaAcctType').value = type;
+  $('quotaDailyLimit').value = String(dailyLimit);
+  updateQuotaModalMeta();
+  $('quotaModal').classList.remove('hidden');
+}
+
+function updateQuotaModalMeta() {
+  const acct = state.accounts[state.quotaEditEmail];
+  if (!acct) return;
+  const type = normalizeAccountType($('quotaAcctType').value);
+  const cap = normalizeDailyLimit($('quotaDailyLimit').value, type);
+  const upstream = typeof acct.lastQuota === 'number' ? acct.lastQuota : null;
+  const effective = upstream !== null ? Math.min(upstream, cap) : null;
+  $('quotaModalMeta').textContent =
+    upstream !== null
+      ? `Google reports ${upstream} left today. Effective extension cap: ${effective} / ${cap} per day.`
+      : `Configured cap: ${cap} per day (verify account to read Google's live remaining quota).`;
+}
+
+async function handleSaveQuota(e) {
+  e.preventDefault();
+  const email = state.quotaEditEmail;
+  const acct = state.accounts[email];
+  if (!acct) return;
+  const accountType = normalizeAccountType($('quotaAcctType').value);
+  const limitCheck = parseStrictIntInRange($('quotaDailyLimit').value, 1, MAX_CONFIGURED_DAILY_LIMIT, 'Daily Send Limit');
+  if (!limitCheck.ok) {
+    showToast(limitCheck.error, true);
+    return;
+  }
+  acct.accountType = accountType;
+  acct.dailyLimit = limitCheck.value;
+  await saveAccounts();
+  $('quotaModal').classList.add('hidden');
+  renderAccountSelector();
+  renderAccountsView();
+  if (state.activeEmail === email && state.snapshot) {
+    const qInfo = getEffectiveRemainingQuota(acct, state.snapshot.remainingQuota);
+    $('sidebarQuota').textContent = `${qInfo.effective ?? 0} left today`;
+    $('sidebarQuotaBar').style.width = `${Math.max(0, Math.min(100, Math.round(((qInfo.effective ?? 0) / Math.max(1, qInfo.dailyLimit)) * 100)))}%`;
+    $('totalFleetQuotaHint').textContent = `Cap: ${qInfo.dailyLimit}/day • Google: ${qInfo.upstream ?? '—'}`;
+    renderOverview();
+  }
+  showToast(`Updated daily quota for ${email} to ${limitCheck.value}/day.`);
+}
+
 async function handleSaveAccount(e) {
   e.preventDefault();
   const email = $('acctEmail').value.trim().toLowerCase();
   const group = $('acctGroup').value.trim();
+  const accountType = normalizeAccountType($('acctType').value);
+  const limitCheck = parseStrictIntInRange($('acctDailyLimit').value, 1, MAX_CONFIGURED_DAILY_LIMIT, 'Daily Send Limit');
   const rawUrl = $('acctUrl').value.trim();
   const token = $('acctToken').value.trim();
   const out = $('accountTestOutput');
@@ -1632,6 +1850,12 @@ async function handleSaveAccount(e) {
     url = validateAppsScriptUrl(rawUrl);
   } catch (err) {
     out.textContent = err.message;
+    out.className = 'test-output err';
+    out.classList.remove('hidden');
+    return;
+  }
+  if (!limitCheck.ok) {
+    out.textContent = limitCheck.error;
     out.className = 'test-output err';
     out.classList.remove('hidden');
     return;
@@ -1664,6 +1888,8 @@ async function handleSaveAccount(e) {
     state.accounts[email] = {
       email,
       group,
+      accountType,
+      dailyLimit: limitCheck.value,
       url,
       token,
       enabled: true,
@@ -1696,98 +1922,6 @@ async function handleSaveAccount(e) {
   }
 }
 
-async function importAccountsFromRecords(records) {
-  let added = 0;
-  let updated = 0;
-  let skipped = 0;
-  const errors = [];
-
-  records.forEach((rec) => {
-    const email = String(rec.email || '').trim().toLowerCase();
-    const rawUrl = String(rec.url || '').trim();
-    const token = String(rec.token || '').trim();
-    const group = String(rec.group || '').trim();
-    const enabled = rec.enabled !== false;
-
-    let url;
-    try {
-      if (!isValidEmail(email)) throw new Error('Invalid email');
-      url = validateAppsScriptUrl(rawUrl);
-      if (token.length < MIN_TOKEN_LENGTH || /\s/.test(token)) {
-        throw new Error(`Token must be ${MIN_TOKEN_LENGTH}+ chars`);
-      }
-    } catch (err) {
-      skipped++;
-      errors.push(`${email || 'row'}: ${err.message}`);
-      return;
-    }
-
-    const existing = state.accounts[email];
-    if (existing) {
-      // Never silently wipe existing verification state unless url/token actually changed
-      const changed = existing.url !== url || existing.token !== token;
-      state.accounts[email] = {
-        ...existing,
-        email,
-        url,
-        token,
-        group: group || existing.group || '',
-        enabled,
-        ...(changed ? { status: enabled ? 'Not verified' : 'Disabled', verifiedEmail: '', lastError: '' } : {}),
-      };
-      updated++;
-    } else {
-      state.accounts[email] = {
-        email,
-        url,
-        token,
-        group,
-        enabled,
-        status: enabled ? 'Not verified' : 'Disabled',
-        verifiedEmail: '',
-        lastQuota: null,
-        lastError: '',
-      };
-      added++;
-    }
-  });
-
-  await saveAccounts();
-  if (!state.activeEmail && (added > 0 || updated > 0)) {
-    clearAccountContext(Object.keys(state.accounts).sort()[0], false);
-  }
-  renderAccountSelector();
-  renderAccountsView();
-  $('bulkImportStatus').textContent =
-    `Imported: ${added} added, ${updated} updated${skipped ? `, ${skipped} skipped (${errors.slice(0, 3).join('; ')})` : ''}. Click "Test Filtered" to verify live connections.`;
-  showToast(`Imported ${added} new, ${updated} updated.`);
-}
-
-function parseBulkAccountText(text) {
-  const trimmed = String(text || '').trim();
-  if (!trimmed) return [];
-  if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
-    const parsed = JSON.parse(trimmed);
-    const list = Array.isArray(parsed) ? parsed : (parsed.accounts || Object.values(parsed));
-    return Array.isArray(list) ? list : [];
-  }
-  const rows = parseCsv(trimmed);
-  if (rows.length === 0) return [];
-  const firstLower = rows[0].map((c) => String(c || '').trim().toLowerCase());
-  const hasHeader = firstLower.includes('email') && firstLower.includes('url');
-  const startIdx = hasHeader ? 1 : 0;
-  const emailIdx = hasHeader ? firstLower.indexOf('email') : 0;
-  const urlIdx = hasHeader ? firstLower.indexOf('url') : 1;
-  const tokenIdx = hasHeader ? firstLower.indexOf('token') : 2;
-  const groupIdx = hasHeader ? firstLower.indexOf('group') : 3;
-
-  return rows.slice(startIdx).map((r) => ({
-    email: r[emailIdx] || '',
-    url: r[urlIdx] || '',
-    token: r[tokenIdx] || '',
-    group: groupIdx >= 0 ? (r[groupIdx] || '') : '',
-  }));
-}
 
 async function handleBatchHealthCheck() {
   if (state.batchTesting) return;
@@ -1949,12 +2083,55 @@ function wireEvents() {
   $('refreshCampaignsBtn').addEventListener('click', () => loadSnapshot());
   $('quickComposeBtn').addEventListener('click', () => switchView('compose'));
   $('composeFromPipelineBtn').addEventListener('click', () => switchView('compose'));
-
-  $('themeToggleBtn').addEventListener('click', async () => {
-    document.body.classList.toggle('dark');
-    await chrome.storage.local.set({
-      [STORAGE_KEYS.THEME]: document.body.classList.contains('dark') ? 'dark' : 'light',
+  const openInGmailBtn = $('openInGmailComposeBtn');
+  if (openInGmailBtn) {
+    openInGmailBtn.addEventListener('click', () => {
+      const payload = {
+        pipelineId: $('composePipelineSelect').value || state.selectedPipelineId || '',
+        emailCol: $('composeEmailCol').value || '',
+        ccCol: $('composeCcCol').value || '',
+        bccCol: $('composeBccCol').value || '',
+        ccExtra: $('composeCcExtra').value || '',
+        bccExtra: $('composeBccExtra').value || '',
+        subject: $('composeSubject').value || '',
+        body: $('composeBody').value || '',
+        isHtml: Boolean($('composeIsHtml').checked),
+      };
+      if (isEmbedded) {
+        window.parent.postMessage(
+          { type: 'LEDGEROPS_COMPOSE_IN_GMAIL', payload },
+          'https://mail.google.com'
+        );
+      } else {
+        showToast('Open Gmail and click Compose — the LedgerOps Variables bar appears automatically inside New Message.');
+      }
     });
+  }
+
+  $('sidebarToggleBtn').addEventListener('click', async () => {
+    if (isMobileViewport()) {
+      state.mobileSidebarOpen = !state.mobileSidebarOpen;
+      applySidebarState();
+      return;
+    }
+    state.sidebarCollapsed = !state.sidebarCollapsed;
+    applySidebarState();
+    await chrome.storage.local.set({ [STORAGE_KEYS.SIDEBAR_COLLAPSED]: state.sidebarCollapsed });
+  });
+
+  const sidebarBackdrop = $('sidebarBackdrop');
+  if (sidebarBackdrop) {
+    sidebarBackdrop.addEventListener('click', () => {
+      state.mobileSidebarOpen = false;
+      applySidebarState();
+    });
+  }
+
+  window.addEventListener('resize', () => {
+    if (!isMobileViewport() && state.mobileSidebarOpen) {
+      state.mobileSidebarOpen = false;
+    }
+    applySidebarState();
   });
 
   $('accountQuickFilter').addEventListener('input', renderAccountSelector);
@@ -2011,17 +2188,19 @@ function wireEvents() {
     void loadPipelineData(e.target.value);
     void saveCurrentDraft();
   });
-  ['composeCampaignName', 'composeSenderName', 'composeReplyTo', 'composeSubject', 'composeBody'].forEach((id) => {
+  ['composeCampaignName', 'composeSenderName', 'composeReplyTo', 'composeCcExtra', 'composeBccExtra', 'composeSubject', 'composeBody'].forEach((id) => {
     $(id).addEventListener('input', () => {
       state.pendingScheduleRequestId = '';
       void saveCurrentDraft();
       updatePreview();
     });
   });
-  $('composeEmailCol').addEventListener('change', () => {
-    state.pendingScheduleRequestId = '';
-    void saveCurrentDraft();
-    updatePreview();
+  ['composeEmailCol', 'composeCcCol', 'composeBccCol'].forEach((id) => {
+    $(id).addEventListener('change', () => {
+      state.pendingScheduleRequestId = '';
+      void saveCurrentDraft();
+      updatePreview();
+    });
   });
   $('composeIsHtml').addEventListener('change', () => {
     state.pendingScheduleRequestId = '';
@@ -2113,9 +2292,24 @@ function wireEvents() {
       }
     });
   }
+  // Quota modal
+  $('closeQuotaModalBtn').addEventListener('click', () => $('quotaModal').classList.add('hidden'));
+  $('cancelQuotaBtn').addEventListener('click', () => $('quotaModal').classList.add('hidden'));
+  $('quotaForm').addEventListener('submit', handleSaveQuota);
+  $('quotaAcctType').addEventListener('change', () => {
+    $('quotaDailyLimit').value = String(getDefaultDailyLimit($('quotaAcctType').value));
+    updateQuotaModalMeta();
+  });
+  $('quotaDailyLimit').addEventListener('input', updateQuotaModalMeta);
+  $('acctType').addEventListener('change', () => {
+    $('acctDailyLimit').value = String(getDefaultDailyLimit($('acctType').value));
+  });
+
   $('clearAccountFormBtn').addEventListener('click', () => {
     $('acctEmail').value = '';
     $('acctGroup').value = '';
+    $('acctType').value = 'free_gmail';
+    $('acctDailyLimit').value = String(DEFAULT_FREE_GMAIL_DAILY_LIMIT);
     $('acctUrl').value = '';
     $('acctToken').value = '';
     $('acctToken').type = 'password';
@@ -2125,85 +2319,16 @@ function wireEvents() {
   $('accountsGroupFilter').addEventListener('change', renderAccountsView);
   $('testFilteredBtn').addEventListener('click', handleBatchHealthCheck);
 
-  $('bulkImportBtn').addEventListener('click', async () => {
-    try {
-      const records = parseBulkAccountText($('bulkAccountsInput').value);
-      if (records.length === 0) {
-        showToast('Paste email,url,token,group lines first.', true);
-        return;
-      }
-      await importAccountsFromRecords(records);
-    } catch (err) {
-      showToast(err.message, true);
-    }
-  });
-
-  $('bulkAccountsFile').addEventListener('change', (e) => {
-    const file = e.target.files && e.target.files[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = async () => {
-      try {
-        const records = parseBulkAccountText(String(reader.result || ''));
-        await importAccountsFromRecords(records);
-      } catch (err) {
-        showToast(err.message, true);
-      }
-    };
-    reader.readAsText(file);
-    e.target.value = '';
-  });
-
-  $('exportAccountsCsvBtn').addEventListener('click', () => {
-    openConfirmModal(
-      'Export Plaintext Secret Tokens (CSV)?',
-      'This CSV file contains plaintext Apps Script secret tokens for all saved accounts. Store it securely or delete it immediately after transferring.',
-      () => {
-        const rows = ['email,url,token,group'];
-        Object.values(state.accounts)
-          .sort((a, b) => a.email.localeCompare(b.email))
-          .forEach((a) => {
-            rows.push([a.email, a.url, a.token, a.group || ''].map(toCsvCell).join(','));
-          });
-        downloadFile('ledgerops-gmail-accounts.csv', rows.join('\n'), 'text/csv;charset=utf-8;');
-      },
-      'Export CSV'
-    );
-  });
-
-  $('exportAccountsJsonBtn').addEventListener('click', () => {
-    openConfirmModal(
-      'Export Sync Bundle (Contains Secrets)?',
-      'This JSON Sync Bundle contains plaintext Apps Script secret tokens so you can import them into LedgerOps or another Chrome profile. Delete the file immediately after importing.',
-      () => {
-        const bundle = {
-          format: 'ledgerops-gmail-sync-bundle',
-          version: '2.1',
-          exportedAt: new Date().toISOString(),
-          containsSecrets: true,
-          warning: 'Contains plaintext secret tokens. Delete immediately after importing.',
-          accounts: Object.values(state.accounts)
-            .sort((a, b) => a.email.localeCompare(b.email))
-            .map((a) => ({
-              email: a.email,
-              group: a.group || 'General',
-              url: a.url,
-              token: a.token,
-              enabled: a.enabled !== false,
-              sheetUrl: a.sheetUrl || '',
-            })),
-        };
-        downloadFile('ledgerops-gmail-sync-bundle.json', JSON.stringify(bundle, null, 2), 'application/json');
-      },
-      'Export Sync Bundle'
-    );
-  });
-
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
-      if (!$('confirmModal').classList.contains('hidden')) closeConfirmModal();
+      if (!$('quotaModal').classList.contains('hidden')) $('quotaModal').classList.add('hidden');
+      else if (!$('confirmModal').classList.contains('hidden')) closeConfirmModal();
       else if (!$('scheduleModal').classList.contains('hidden')) $('scheduleModal').classList.add('hidden');
       else if (!$('importModal').classList.contains('hidden')) $('importModal').classList.add('hidden');
+      else if (state.mobileSidebarOpen) {
+        state.mobileSidebarOpen = false;
+        applySidebarState();
+      }
       else if (isEmbedded) window.parent.postMessage({ type: 'LEDGEROPS_CLOSE_DRAWER' }, 'https://mail.google.com');
     }
   });
@@ -2215,6 +2340,12 @@ function wireEvents() {
     }
     const msg = event.data;
     if (!msg) return;
+    if (msg.type === 'LEDGEROPS_SWITCH_VIEW' && msg.view) {
+      if (VIEW_META[msg.view]) {
+        switchView(msg.view);
+      }
+      return;
+    }
     if (msg.type === 'LEDGEROPS_ACCOUNT_CONTEXT' || msg.type === 'LEDGEROPS_REFRESH') {
       const nextEmail = String(msg.email || '').trim().toLowerCase();
       const isAmbiguous = Boolean(msg.ambiguous || !nextEmail);
@@ -2234,6 +2365,7 @@ function wireEvents() {
 }
 
 async function boot() {
+  const initialView = params.get('view') || '';
   await loadStorage();
   wireEvents();
   restoreDraftForActiveAccount();
@@ -2247,13 +2379,16 @@ async function boot() {
     );
   } else if (getActiveAccount()) {
     await loadSnapshot();
+    if (initialView && VIEW_META[initialView]) {
+      switchView(initialView);
+    }
   } else {
     renderOverview();
     switchView('accounts');
     setBanner(
       state.activeEmail
-        ? `Detected Gmail account <strong>${escapeHtml(state.activeEmail)}</strong>. Paste its Apps Script /exec URL &amp; Secret Token below, or import a Sync Bundle.`
-        : 'Link your first Gmail account or import a Sync Bundle from LedgerOps below.'
+        ? `Detected Gmail account <strong>${escapeHtml(state.activeEmail)}</strong>. Paste its Apps Script /exec URL &amp; Secret Token below.`
+        : 'Link your first Gmail account below.'
     );
   }
 }

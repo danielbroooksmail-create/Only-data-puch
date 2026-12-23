@@ -11,6 +11,7 @@ import {
   type AuthUser,
 } from './api/client.ts';
 import { AuthGate } from './components/AuthGate.tsx';
+import { CampaignsDashboard } from './components/dashboards/CampaignsDashboard.tsx';
 import { PipelineDashboard } from './components/dashboards/PipelineDashboard.tsx';
 import { GovernanceSection } from './components/GovernanceSection.tsx';
 import { ProfileArea } from './components/ProfileArea.tsx';
@@ -61,9 +62,13 @@ const SECTION_META: Record<
     title: 'Pipeline',
     actionLabel: 'New Pipeline',
   },
+  campaigns: {
+    group: 'Management',
+    title: 'Campaigns',
+  },
   governance: {
     group: 'Management',
-    title: 'Team & Security',
+    title: 'Accounts & Security',
   },
   profile: {
     group: 'Account',
@@ -309,7 +314,7 @@ export default function App() {
 
   if (authLoading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300">
+      <div className="min-h-dvh flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 px-4">
         <div className="flex items-center gap-2.5 text-sm font-medium">
           <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />
           <span>Checking session...</span>
@@ -341,7 +346,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+    <div className="min-h-dvh flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 overflow-x-clip">
       <Sidebar
         activeSection={activeSection}
         onSelectSection={handleSelectSection}
@@ -359,22 +364,31 @@ export default function App() {
 
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Contextual Top Header */}
-        <header className="h-16 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-4 sm:px-8 flex items-center justify-between gap-4 sticky top-0 z-30">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="min-h-14 sm:h-16 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-3.5 sm:px-6 lg:px-8 py-2 sm:py-0 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-30">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileOpen((prev) => !prev)}
               aria-label={mobileOpen ? 'Close navigation sidebar' : 'Open navigation sidebar'}
               aria-expanded={mobileOpen}
-              className="md:hidden flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
+              className="lg:hidden flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
             >
               <PanelLeftOpen className="h-4 w-4" />
             </button>
-            <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-sm min-w-0">
-              <span className="text-slate-500 dark:text-slate-400 whitespace-nowrap">
+            <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm min-w-0">
+              <span
+                className={`text-slate-500 dark:text-slate-400 whitespace-nowrap ${
+                  activeSection === 'pipeline' && selectedPipelineSheet ? 'hidden sm:inline' : 'hidden xs:inline sm:inline'
+                }`}
+              >
                 {currentMeta.group}
               </span>
-              <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
+              <span
+                aria-hidden="true"
+                className={`text-slate-300 dark:text-slate-700 ${
+                  activeSection === 'pipeline' && selectedPipelineSheet ? 'hidden sm:inline' : 'hidden xs:inline sm:inline'
+                }`}
+              >
                 /
               </span>
               {activeSection === 'pipeline' && selectedPipelineSheet ? (
@@ -382,11 +396,11 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => handleSelectPipelineSheet(null)}
-                    className="text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 whitespace-nowrap"
+                    className="text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 whitespace-nowrap shrink-0"
                   >
                     {currentMeta.title}
                   </button>
-                  <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
+                  <span aria-hidden="true" className="text-slate-300 dark:text-slate-700 shrink-0">
                     /
                   </span>
                   <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
@@ -405,16 +419,17 @@ export default function App() {
             <button
               type="button"
               onClick={handlePrimaryAction}
-              className="btn-brand-primary inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 dark:focus-visible:outline-slate-200"
+              className="btn-brand-primary inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 dark:focus-visible:outline-slate-200"
             >
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{currentMeta.actionLabel}</span>
+              <span className="hidden sm:inline">{currentMeta.actionLabel}</span>
+              <span className="sm:hidden">New</span>
             </button>
           )}
           {activeSection === 'pipeline' && selectedPipelineSheet && (
             <div
               ref={setPipelineHeaderActionsEl}
-              className="flex items-center gap-1.5 shrink-0"
+              className="flex items-center gap-1 sm:gap-1.5 shrink-0"
             />
           )}
         </header>
@@ -424,7 +439,7 @@ export default function App() {
           className={
             activeSection === 'pipeline'
               ? 'flex-1 w-full min-w-0 bg-slate-100/80 dark:bg-slate-950'
-              : 'flex-1 w-full p-4 sm:px-8 sm:py-6 max-w-7xl mx-auto'
+              : 'flex-1 w-full min-w-0 p-3.5 sm:p-6 lg:px-8 lg:py-6 max-w-7xl 2xl:max-w-[1600px] mx-auto'
           }
         >
           {activeSection === 'pipeline' && (
@@ -436,6 +451,13 @@ export default function App() {
               onDirtyStateChange={setPipelineDirty}
               headerActionsContainer={pipelineHeaderActionsEl}
               userRole={authUser.role}
+              onNavigateSection={handleSelectSection}
+            />
+          )}
+          {activeSection === 'campaigns' && (
+            <CampaignsDashboard
+              isAdmin={isAdmin}
+              onNavigateToAccounts={isAdmin ? () => handleSelectSection('governance') : undefined}
             />
           )}
           {activeSection === 'governance' && isAdmin && (
@@ -444,7 +466,12 @@ export default function App() {
           {activeSection === 'profile' && (
             <ProfileArea
               profile={profile}
-              onProfileUpdated={setProfile}
+              onProfileUpdated={(updated) => {
+                setProfile(updated);
+                if (updated.email && authUser && updated.email !== authUser.email) {
+                  setAuthUser({ ...authUser, email: updated.email });
+                }
+              }}
               onBrandAssetsUpdated={setBrandAssets}
               theme={theme}
               onChangeTheme={setTheme}

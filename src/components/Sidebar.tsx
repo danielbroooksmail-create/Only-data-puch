@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   GitBranch,
   LogOut,
   PanelLeftClose,
   PanelLeftOpen,
+  Send,
   ShieldCheck,
   X,
 } from 'lucide-react';
@@ -36,7 +37,8 @@ const DASHBOARD_ITEMS: Array<{
   adminOnly?: boolean;
 }> = [
   { id: 'pipeline', label: 'Pipeline', icon: GitBranch },
-  { id: 'governance', label: 'Team & Security', icon: ShieldCheck, adminOnly: true },
+  { id: 'campaigns', label: 'Campaigns', icon: Send },
+  { id: 'governance', label: 'Accounts & Security', icon: ShieldCheck, adminOnly: true },
 ];
 
 function getInitials(name: string): string {
@@ -79,6 +81,15 @@ export function Sidebar({
   const [suppressHover, setSuppressHover] = useState(false);
 
   const isExpanded = desktopOpen || hoverOpen;
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCloseMobile();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileOpen, onCloseMobile]);
 
   const handleNavigate = (section: DashboardSection) => {
     onSelectSection(section);
@@ -168,7 +179,7 @@ export function Sidebar({
                 onClick={desktopOpen ? handleCloseClick : onToggleDesktop}
                 aria-label={desktopOpen ? 'Close sidebar' : 'Keep sidebar open'}
                 title={desktopOpen ? 'Close sidebar' : 'Keep sidebar open'}
-                className="hidden md:flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
+                className="hidden lg:flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
               >
                 {desktopOpen ? (
                   <PanelLeftClose className="h-4 w-4" />
@@ -182,7 +193,7 @@ export function Sidebar({
                 type="button"
                 onClick={onCloseMobile}
                 aria-label="Close navigation sidebar"
-                className="md:hidden flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
+                className="lg:hidden flex h-10 w-10 items-center justify-center rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -210,7 +221,7 @@ export function Sidebar({
                   aria-current={isActive ? 'page' : undefined}
                   aria-label={item.label}
                   title={!expanded ? item.label : undefined}
-                  className={`w-full h-10 flex items-center pl-3.5 pr-3 rounded-lg text-sm font-medium transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 dark:focus-visible:outline-slate-200 ${
+                  className={`w-full ${isMobileDrawer ? 'h-11' : 'h-10'} flex items-center pl-3.5 pr-3 rounded-lg text-sm font-medium transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 dark:focus-visible:outline-slate-200 ${
                     isActive
                       ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-950'
                       : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100'
@@ -326,10 +337,10 @@ export function Sidebar({
 
   return (
     <>
-      {/* Persistent Desktop/Tablet Sidebar */}
+      {/* Persistent Desktop Sidebar */}
       <aside
         onMouseLeave={handleMouseLeave}
-        className={`hidden md:block relative shrink-0 h-screen sticky top-0 z-40 transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        className={`hidden lg:block relative shrink-0 h-dvh sticky top-0 z-40 transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
           desktopOpen ? 'w-[260px]' : 'w-[68px]'
         }`}
       >
@@ -346,15 +357,15 @@ export function Sidebar({
         </div>
       </aside>
 
-      {/* Mobile Drawer */}
+      {/* Mobile & Tablet Drawer */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 md:hidden flex">
+        <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
-            className="fixed inset-0 bg-slate-900/40 dark:bg-black/60"
+            className="fixed inset-0 bg-slate-900/40 dark:bg-black/60 backdrop-blur-[1px]"
             onClick={onCloseMobile}
             aria-hidden="true"
           />
-          <aside className="relative z-10 w-[268px] max-w-[85vw] h-full">
+          <aside className="relative z-10 w-[276px] max-w-[85vw] h-dvh shadow-2xl">
             {renderSidebarBody(true, true)}
           </aside>
         </div>

@@ -107,6 +107,7 @@ var ALLOWED_ACTIONS = {
   pauseCampaign: true,
   resumeCampaign: true,
   cancelCampaign: true,
+  deleteCampaign: true,
   retryFailed: true,
   reconcileUnknown: true,
   runQueueNow: true,
@@ -247,6 +248,9 @@ function handleRequest_(envelope) {
 
       case 'cancelCampaign':
         return jsonResponse_(cancelCampaignLocked_(ss, String(payload.campaignId || '')));
+
+      case 'deleteCampaign':
+        return jsonResponse_(deleteCampaignLocked_(ss, String(payload.campaignId || '')));
 
       case 'retryFailed':
         return jsonResponse_(retryFailedCampaignItemsLocked_(
@@ -981,13 +985,19 @@ function ensureCoreSheets_(ss) {
     'queueId', 'campaignId', 'pipelineId', 'rowId', 'recipient',
     'subject', 'body', 'isHtml', 'senderName', 'replyTo',
     'status', 'scheduledAt', 'sentAt', 'attempts', 'error', 'sendingStartedAt',
-    'reconcileStatus'
+    'reconcileStatus', 'cc', 'bcc'
   ]);
   if (qSheet.getLastColumn() < 16) {
     qSheet.getRange(1, 16).setValue('sendingStartedAt');
   }
   if (qSheet.getLastColumn() < 17) {
     qSheet.getRange(1, 17).setValue('reconcileStatus');
+  }
+  if (qSheet.getLastColumn() < 18) {
+    qSheet.getRange(1, 18).setValue('cc');
+  }
+  if (qSheet.getLastColumn() < 19) {
+    qSheet.getRange(1, 19).setValue('bcc');
   }
 
   ensureSheetWithHeaders_(ss, SHEET_NAMES.LOGS, [
@@ -1966,6 +1976,10 @@ function scheduleCampaign_(ss, payload) {
   var pipelineId = sanitizePipelineId_(payload.pipelineId || '');
   var pipelineName = stripHeaderControls_(payload.pipelineName || pipelineId, 120);
   var emailColumn = stripHeaderControls_(payload.emailColumn || '', 80);
+  var ccColumn = stripHeaderControls_(payload.ccColumn || '', 80);
+  var bccColumn = stripHeaderControls_(payload.bccColumn || '', 80);
+  var ccTemplate = stripHeaderControls_(payload.ccTemplate || payload.cc || '', 1000);
+  var bccTemplate = stripHeaderControls_(payload.bccTemplate || payload.bcc || '', 1000);
   var subjectTemplate = stripHeaderControls_(payload.subjectTemplate || '', MAX_SUBJECT_LENGTH);
   var bodyTemplate = String(payload.bodyTemplate || '');
   var isHtml = payload.isHtml === true;
@@ -2186,13 +2200,30 @@ function scheduleCampaign_(ss, payload) {
 
       var renderedSubject = stripHeaderControls_(subjRes.text, MAX_SUBJECT_LENGTH);
       var renderedBody = safeTextCell_(bodyRes.text);
+      var ccParts = [];
+      if (ccTemplate) {
+        ccParts.push(applyVariables_(ccTemplate, cells, { htmlEscape: false }).text);
+      }
+      if (ccColumn && cells[ccColumn] !== undefined && cells[ccColumn] !== null) {
+        ccParts.push(String(cells[ccColumn]));
+      }
+      var bccParts = [];
+      if (bccTemplate) {
+        bccParts.push(applyVariables_(bccTemplate, cells, { htmlEscape: false }).text);
+      }
+      if (bccColumn && cells[bccColumn] !== undefined && cells[bccColumn] !== null) {
+        bccParts.push(String(cells[bccColumn]));
+      }
+      var renderedCc = normalizeEmailList_(ccParts.join(','));
+      var renderedBcc = normalizeEmailList_(bccParts.join(','));
       var queueId = 'q_' + campaignId + '_' + (queueRows.length + 1);
       var rowId = String(rowItem.id || cells._rowId || ('r_' + i));
       var itemTime = new Date(startAtDate.getTime() + queueRows.length * delaySeconds * 1000);
       queueRows.push([
         queueId, campaignId, pipelineId, safeTextCell_(rowId), safeTextCell_(recipient),
         safeTextCell_(renderedSubject), renderedBody, isHtml, safeTextCell_(senderName), safeTextCell_(replyTo),
-        'PENDING', itemTime.toISOString(), '', 0, '', '', ''
+        'PENDING', itemTime.toISOString(), '', 0, '', '', '',
+        safeTextCell_(renderedCc), safeTextCell_(renderedBcc)
       ]);
     }
 
@@ -2408,7 +2439,7 @@ function getCampaignLogs_(ss, campaignId) {
   if (!qSheet || qSheet.getLastRow() < 2) {
     return { ok: true, items: [] };
   }
-  var qCols = Math.min(17, Math.max(16, qSheet.getLastColumn()));
+  var qCols = Math.min(19, Math.max(16, qSheet.getLastColumn()));
   var vals = qSheet.getRange(2, 1, qSheet.getLastRow() - 1, qCols).getValues();
   var now = Date.now();
   var items = [];
@@ -2436,6 +2467,8 @@ function getCampaignLogs_(ss, campaignId) {
       error: unprotectEmailText_(r[14] || ''),
       sendingStartedAt: String(r[15] || ''),
       reconcileStatus: String(r[16] || ''),
+      cc: unprotectEmailText_(r[17] || ''),
+      bcc: unprotectEmailText_(r[18] || ''),
     });
   }
   return { ok: true, items: items };
@@ -2568,6 +2601,87 @@ function cancelCampaignLocked_(ss, campaignId) {
     reconcilePendingControlsInternal_(ss);
     savePendingControl_(campaignId, '');
     return cancelCampaignNoLock_(ss, campaignId);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function normalizeEmailList_(raw) {
+  var parts = String(raw || '').split(/[,;\n\r]+/);
+  var seen = {};
+  var out = [];
+  for (var i = 0; i < parts.length; i++) {
+    var em = parts[i].trim();
+    if (!em || !isValidEmail_(em)) continue;
+    var key = em.toLowerCase();
+    if (seen[key]) continue;
+    seen[key] = true;
+    out.push(em);
+  }
+  return out.join(',');
+}
+
+function deleteCampaignLocked_(ss, campaignId) {
+  if (!campaignId) return { ok: false, error: 'campaignId is required.' };
+  setCampaignControlStamp_(campaignId, 'CANCELLED');
+
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(ACTION_LOCK_TIMEOUT_MS)) {
+    return {
+      ok: false,
+      code: 'LOCK_TIMEOUT',
+      error: 'Campaign queue is currently busy. Please wait a few seconds and try deleting again.',
+    };
+  }
+  try {
+    reconcilePendingControlsInternal_(ss);
+    savePendingControl_(campaignId, '');
+    var cSheet = ss.getSheetByName(SHEET_NAMES.CAMPAIGNS);
+    var campRow = findCampaignRow_(ss, campaignId);
+    if (campRow === -1) {
+      return { ok: false, code: 'NOT_FOUND', error: 'Campaign not found.' };
+    }
+
+    var qSheet = ss.getSheetByName(SHEET_NAMES.QUEUE);
+    var removedQueueRows = 0;
+    if (qSheet && qSheet.getLastRow() >= 2) {
+      var qCols = Math.min(19, Math.max(17, qSheet.getLastColumn()));
+      var qVals = qSheet.getRange(2, 1, qSheet.getLastRow() - 1, qCols).getValues();
+      var keep = [];
+      for (var i = 0; i < qVals.length; i++) {
+        var row = qVals[i];
+        while (row.length < 19) row.push('');
+        if (String(row[1]) === campaignId) {
+          removedQueueRows++;
+        } else {
+          keep.push(row);
+        }
+      }
+      if (removedQueueRows > 0) {
+        qSheet.clearContents();
+        var hRange = qSheet.getRange(1, 1, 1, 19);
+        hRange.setNumberFormat('@');
+        hRange.setValues([[
+          'queueId', 'campaignId', 'pipelineId', 'rowId', 'recipient',
+          'subject', 'body', 'isHtml', 'senderName', 'replyTo',
+          'status', 'scheduledAt', 'sentAt', 'attempts', 'error', 'sendingStartedAt',
+          'reconcileStatus', 'cc', 'bcc'
+        ]]);
+        qSheet.setFrozenRows(1);
+        if (keep.length > 0) {
+          writeMatrixChunked_(qSheet, 2, 1, keep, true);
+        }
+      }
+    }
+
+    cSheet.deleteRow(campRow);
+    try {
+      PropertiesService.getScriptProperties().deleteProperty(PENDING_CTRL_PREFIX + campaignId);
+    } catch (_) {}
+    SpreadsheetApp.flush();
+    scheduleNextTrigger_(ss);
+    logActivity_(ss, 'INFO', 'deleteCampaign', campaignId + ' (removed ' + removedQueueRows + ' queue rows)');
+    return { ok: true, deletedId: campaignId, removedQueueRows: removedQueueRows };
   } finally {
     lock.releaseLock();
   }
@@ -2966,7 +3080,8 @@ function processSendQueue() {
       return { status: 'empty' };
     }
 
-    var qVals = qSheet.getRange(2, 1, qSheet.getLastRow() - 1, 17).getValues();
+    var qColsRun = Math.min(19, Math.max(17, qSheet.getLastColumn()));
+    var qVals = qSheet.getRange(2, 1, qSheet.getLastRow() - 1, qColsRun).getValues();
     promoteStaleSendingRows_(qSheet, qVals);
 
     var cCols = Math.min(26, Math.max(24, cSheet.getLastColumn()));
@@ -3096,11 +3211,15 @@ function processSendQueue() {
       var isHtml = item[7] === true || String(item[7]).toLowerCase() === 'true';
       var senderName = stripHeaderControls_(unprotectEmailText_(item[8]), MAX_SENDER_NAME_LENGTH);
       var replyTo = unprotectEmailText_(item[9] || '').trim();
+      var ccList = normalizeEmailList_(unprotectEmailText_(item[17] || ''));
+      var bccList = normalizeEmailList_(unprotectEmailText_(item[18] || ''));
 
       try {
         var opts = {};
         if (senderName) opts.name = senderName;
         if (replyTo && isValidEmail_(replyTo)) opts.replyTo = replyTo;
+        if (ccList) opts.cc = ccList;
+        if (bccList) opts.bcc = bccList;
         if (isHtml) {
           opts.htmlBody = body;
           var plainFallback = body.replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>/gi, '\n\n').replace(/<[^>]+>/g, '');
@@ -3378,11 +3497,13 @@ function archiveOldQueueRows_(ss, retentionDays) {
         }
       }
     }
-    var qVals = qSheet.getRange(2, 1, qSheet.getLastRow() - 1, 17).getValues();
+    var qColsArch = Math.min(19, Math.max(17, qSheet.getLastColumn()));
+    var qVals = qSheet.getRange(2, 1, qSheet.getLastRow() - 1, qColsArch).getValues();
     var keep = [];
     var toArchive = [];
     for (var i = 0; i < qVals.length; i++) {
       var row = qVals[i];
+      while (row.length < 19) row.push('');
       var cid = String(row[1]);
       var qst = String(row[10]);
       var tsRaw = row[12] || row[11];
@@ -3400,17 +3521,17 @@ function archiveOldQueueRows_(ss, retentionDays) {
       'queueId', 'campaignId', 'pipelineId', 'rowId', 'recipient',
       'subject', 'body', 'isHtml', 'senderName', 'replyTo',
       'status', 'scheduledAt', 'sentAt', 'attempts', 'error', 'sendingStartedAt',
-      'reconcileStatus'
+      'reconcileStatus', 'cc', 'bcc'
     ]);
     writeMatrixChunked_(archiveSheet, archiveSheet.getLastRow() + 1, 1, toArchive, true);
     qSheet.clearContents();
-    var hRange = qSheet.getRange(1, 1, 1, 17);
+    var hRange = qSheet.getRange(1, 1, 1, 19);
     hRange.setNumberFormat('@');
     hRange.setValues([[
       'queueId', 'campaignId', 'pipelineId', 'rowId', 'recipient',
       'subject', 'body', 'isHtml', 'senderName', 'replyTo',
       'status', 'scheduledAt', 'sentAt', 'attempts', 'error', 'sendingStartedAt',
-      'reconcileStatus'
+      'reconcileStatus', 'cc', 'bcc'
     ]]);
     qSheet.setFrozenRows(1);
     writeMatrixChunked_(qSheet, 2, 1, keep, true);

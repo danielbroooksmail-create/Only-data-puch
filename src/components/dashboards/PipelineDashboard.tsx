@@ -165,6 +165,7 @@ interface PipelineDashboardProps {
   onDirtyStateChange?: (dirty: boolean) => void;
   headerActionsContainer?: HTMLElement | null;
   userRole?: 'Admin' | 'Editor' | 'Viewer';
+  onNavigateSection?: (section: 'pipeline' | 'campaigns' | 'governance' | 'profile') => void;
 }
 
 
@@ -580,6 +581,7 @@ export function PipelineDashboard({
   onDirtyStateChange,
   headerActionsContainer,
   userRole = 'Admin',
+  onNavigateSection,
 }: PipelineDashboardProps) {
   const isAdmin = userRole === 'Admin';
   const canEdit = userRole !== 'Viewer';
@@ -4891,7 +4893,7 @@ export function PipelineDashboard({
     <>
       {/* VIEW 1: SaaS Pipeline Workspace Directory */}
       <div
-        className={`p-4 sm:p-8 max-w-7xl mx-auto space-y-6 will-change-transform transition-[transform,opacity] duration-[500ms] ease-[cubic-bezier(0.16,1,0.3,1)] ${
+        className={`p-3.5 sm:p-6 lg:p-8 max-w-7xl 2xl:max-w-[1600px] mx-auto space-y-5 sm:space-y-6 will-change-transform transition-[transform,opacity] duration-[500ms] ease-[cubic-bezier(0.16,1,0.3,1)] ${
           sheetSettled ? 'hidden' : ''
         } ${
           sheetSlideOpen
@@ -5333,7 +5335,7 @@ export function PipelineDashboard({
         )}
 
         {loadingSummaries ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4">
             {Array.from({ length: 8 }).map((_, idx) => (
               <div
                 key={idx}
@@ -5844,7 +5846,7 @@ export function PipelineDashboard({
                       · {pinnedSummaries.length}
                     </span>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4">
                     {pinnedSummaries.map(renderPipelineCard)}
                   </div>
                 </section>
@@ -5862,7 +5864,7 @@ export function PipelineDashboard({
                     </span>
                   </div>
                 )}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4">
                   {regularSummaries.map(renderPipelineCard)}
                   {createPipelineGhostCard}
                 </div>
@@ -9076,6 +9078,7 @@ export function PipelineDashboard({
         onClose={() => setGmailSyncOpen(false)}
         summaries={summaries}
         initialPipelineId={selectedSheetId}
+        onNavigateSection={onNavigateSection}
       />
 
       {accessModalPipeline && (

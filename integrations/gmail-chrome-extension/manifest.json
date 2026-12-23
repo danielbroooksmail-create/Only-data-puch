@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "LedgerOps Gmail Pipelines",
-  "version": "2.1.1",
-  "description": "Separate per-account pipeline dashboard inside Gmail with dynamic {{Header}} variables and hardened serverless Google Apps Script scheduling (v2.1.1).",
+  "version": "2.2.0",
+  "description": "Separate per-account pipeline dashboard and native Gmail Compose {{Variable}} integration with hardened serverless Google Apps Script scheduling (v2.2.0).",
   "permissions": [
     "storage",
     "tabs"
@@ -32,7 +32,8 @@
   "content_scripts": [
     {
       "matches": ["https://mail.google.com/*"],
-      "js": ["content.js"],
+      "css": ["gmail-compose.css"],
+      "js": ["content.js", "gmail-compose.js"],
       "run_at": "document_idle"
     }
   ],

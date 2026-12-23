@@ -14,7 +14,7 @@
           <div class="brand-mark">LO</div>
           <div class="brand-copy">
             <div class="brand-title">LedgerOps</div>
-            <div class="brand-subtitle">Gmail Pipelines v2.1</div>
+            <div class="brand-subtitle">Gmail Pipelines v2.2</div>
           </div>
         </div>
 
@@ -59,17 +59,20 @@
           </a>
         </div>
       </aside>
+      <div id="sidebarBackdrop" class="sidebar-backdrop hidden" aria-hidden="true"></div>
 
       <!-- Main Area -->
       <div class="main-area">
         <header class="topbar">
-          <div>
-            <h1 id="pageTitle" class="page-title">Overview</h1>
-            <p id="pageSubtitle" class="page-subtitle">Per-account pipelines, charts &amp; serverless scheduling</p>
+          <div class="topbar-left">
+            <button id="sidebarToggleBtn" class="btn btn-secondary sidebar-toggle-btn" type="button" title="Toggle sidebar" aria-label="Toggle sidebar">☰</button>
+            <div>
+              <h1 id="pageTitle" class="page-title">Overview</h1>
+              <p id="pageSubtitle" class="page-subtitle">Per-account pipelines, charts &amp; serverless scheduling</p>
+            </div>
           </div>
           <div class="topbar-actions">
             <button id="refreshBtn" class="btn btn-secondary" type="button">↻ Refresh</button>
-            <button id="themeToggleBtn" class="btn btn-secondary" type="button" title="Toggle light/dark mode">◐ Theme</button>
             <button id="quickComposeBtn" class="btn btn-primary" type="button">+ Compose</button>
             <button id="closeDrawerBtn" class="btn btn-ghost hidden" type="button" title="Close (Esc)">✕</button>
           </div>
@@ -167,6 +170,13 @@
 
           <!-- VIEW 3: COMPOSE & VARIABLES -->
           <section id="view-compose" class="view">
+            <div class="panel" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 16px;">
+              <div>
+                <div style="font-weight:700;font-size:13px;">Prefer Gmail&apos;s native Compose window?</div>
+                <div class="panel-desc" style="margin-top:2px;">Write with Gmail&apos;s full rich-text editor, formatting, links, and signatures — LedgerOps injects clickable <code>{{Variables}}</code>, Live Preview, and Schedule Send right inside New Message.</div>
+              </div>
+              <button id="openInGmailComposeBtn" class="btn btn-primary" type="button">Compose in Gmail ↗</button>
+            </div>
             <div class="compose-grid">
               <div class="panel compose-editor">
                 <div class="form-row two">
@@ -219,6 +229,32 @@
 
                 <div class="form-row two">
                   <div class="field">
+                    <label for="composeCcCol">Cc Column (optional)</label>
+                    <select id="composeCcCol" class="select-input">
+                      <option value="">None</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="composeBccCol">Bcc Column (optional)</label>
+                    <select id="composeBccCol" class="select-input">
+                      <option value="">None</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="form-row two">
+                  <div class="field">
+                    <label for="composeCcExtra">Extra Cc Emails / {{Vars}} (optional)</label>
+                    <input id="composeCcExtra" type="text" class="text-input" placeholder="manager@company.com, {{CC}}" />
+                  </div>
+                  <div class="field">
+                    <label for="composeBccExtra">Extra Bcc Emails / {{Vars}} (optional)</label>
+                    <input id="composeBccExtra" type="text" class="text-input" placeholder="crm@company.com" />
+                  </div>
+                </div>
+
+                <div class="form-row two">
+                  <div class="field">
                     <label for="composeReplyTo">Reply-To Email (optional)</label>
                     <input id="composeReplyTo" type="email" class="text-input" placeholder="replies@yourdomain.com" />
                   </div>
@@ -244,6 +280,8 @@
 
                 <div class="preview-envelope">
                   <div class="preview-line"><span>To:</span> <strong id="previewTo">—</strong></div>
+                  <div class="preview-line hidden" id="previewCcLine"><span>Cc:</span> <strong id="previewCc">—</strong></div>
+                  <div class="preview-line hidden" id="previewBccLine"><span>Bcc:</span> <strong id="previewBcc">—</strong></div>
                   <div class="preview-line"><span>Subject:</span> <strong id="previewSubject">—</strong></div>
                 </div>
 
@@ -304,63 +342,54 @@
               </div>
             </div>
 
-            <div class="two-col">
-              <div class="panel">
-                <div class="panel-header">
-                  <div>
-                    <h2 class="panel-title">Add / Edit Gmail Account</h2>
-                    <p class="panel-desc">Matches by actual email address (never fragile /u/N index)</p>
-                  </div>
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h2 class="panel-title">Add / Edit Gmail Account</h2>
+                  <p class="panel-desc">Matches by actual email address (never fragile /u/N index) and enforces your configured daily send quota cap.</p>
                 </div>
-                <form id="accountForm" class="stack-form">
-                  <div class="form-row two">
-                    <div class="field">
-                      <label for="acctEmail">Gmail Address</label>
-                      <input id="acctEmail" type="email" required class="text-input" placeholder="account1@gmail.com" />
-                    </div>
-                    <div class="field">
-                      <label for="acctGroup">Group / Chrome Profile</label>
-                      <input id="acctGroup" type="text" class="text-input" placeholder="e.g. Profile 1" />
-                    </div>
+              </div>
+              <form id="accountForm" class="stack-form">
+                <div class="form-row two">
+                  <div class="field">
+                    <label for="acctEmail">Gmail Address</label>
+                    <input id="acctEmail" type="email" required class="text-input" placeholder="account1@gmail.com" />
                   </div>
                   <div class="field">
-                    <label for="acctUrl">Apps Script Web App URL</label>
-                    <input id="acctUrl" type="url" required class="text-input" placeholder="https://script.google.com/macros/s/.../exec" />
+                    <label for="acctGroup">Group / Chrome Profile</label>
+                    <input id="acctGroup" type="text" class="text-input" placeholder="e.g. Profile 1" />
+                  </div>
+                </div>
+                <div class="form-row two">
+                  <div class="field">
+                    <label for="acctType">Account Type</label>
+                    <select id="acctType" class="select-input">
+                      <option value="free_gmail">Free Gmail (90/day default)</option>
+                      <option value="workspace">Google Workspace (1,500/day default)</option>
+                    </select>
                   </div>
                   <div class="field">
-                    <div class="label-row">
-                      <label for="acctToken">Secret Token (min 24 chars, Script Properties)</label>
-                      <button id="generateSecretBtn" class="btn btn-secondary btn-sm" type="button">Generate 32-byte</button>
-                    </div>
-                    <input id="acctToken" type="password" required minlength="24" class="text-input mono-text" placeholder="Your 24+ char random SECRET_TOKEN" />
-                  </div>
-                  <div class="form-actions">
-                    <button id="saveAccountBtn" class="btn btn-primary" type="submit">Save &amp; Test Connection</button>
-                    <button id="clearAccountFormBtn" class="btn btn-secondary" type="button">Clear</button>
-                  </div>
-                </form>
-                <div id="accountTestOutput" class="test-output hidden"></div>
-              </div>
-
-              <div class="panel">
-                <div class="panel-header">
-                  <div>
-                    <h2 class="panel-title">Bulk Import / Export (60+ Accounts)</h2>
-                    <p class="panel-desc">Paste CSV lines: <code>email,url,token,group</code></p>
+                    <label for="acctDailyLimit">Daily Send Limit (1–2,000)</label>
+                    <input id="acctDailyLimit" type="number" min="1" max="2000" value="90" required class="text-input" />
                   </div>
                 </div>
-                <textarea id="bulkAccountsInput" rows="7" class="textarea-input mono-text" placeholder="sales1@gmail.com,https://script.google.com/macros/s/.../exec,secret1,Profile 1&#10;sales2@gmail.com,https://script.google.com/macros/s/.../exec,secret2,Profile 1"></textarea>
-                <div class="toolbar-group" style="margin-top:10px">
-                  <button id="bulkImportBtn" class="btn btn-primary" type="button">Import Lines</button>
-                  <label class="btn btn-secondary file-label">
-                    ↑ Import Sync Bundle / CSV
-                    <input id="bulkAccountsFile" type="file" accept=".csv,.json,text/csv,application/json" hidden />
-                  </label>
-                  <button id="exportAccountsCsvBtn" class="btn btn-secondary" type="button">↓ Export CSV</button>
-                  <button id="exportAccountsJsonBtn" class="btn btn-secondary" type="button">↓ Export Sync Bundle</button>
+                <div class="field">
+                  <label for="acctUrl">Apps Script Web App URL</label>
+                  <input id="acctUrl" type="url" required class="text-input" placeholder="https://script.google.com/macros/s/.../exec" />
                 </div>
-                <div id="bulkImportStatus" class="muted" style="margin-top:8px"></div>
-              </div>
+                <div class="field">
+                  <div class="label-row">
+                    <label for="acctToken">Secret Token (min 24 chars, Script Properties)</label>
+                    <button id="generateSecretBtn" class="btn btn-secondary btn-sm" type="button">Generate 32-byte</button>
+                  </div>
+                  <input id="acctToken" type="password" required minlength="24" class="text-input mono-text" placeholder="Your 24+ char random SECRET_TOKEN" />
+                </div>
+                <div class="form-actions">
+                  <button id="saveAccountBtn" class="btn btn-primary" type="submit">Save &amp; Test Connection</button>
+                  <button id="clearAccountFormBtn" class="btn btn-secondary" type="button">Clear</button>
+                </div>
+              </form>
+              <div id="accountTestOutput" class="test-output hidden"></div>
             </div>
 
             <div class="panel">
@@ -390,7 +419,7 @@
               </div>
               <div id="authUserLinks" class="authuser-grid"></div>
               <p class="setup-note">
-                Tip: Save every account into one spreadsheet/CSV as you deploy (<code>email,url,token,group</code>), then paste it once into <strong>Bulk Import</strong> in each Chrome profile and in LedgerOps → Pipeline → <strong>Gmail Sync</strong>.
+                Tip: Add each Gmail account above and adjust its <strong>Daily Send Limit</strong> anytime to match your LedgerOps SaaS account quota settings.
               </p>
             </div>
           </section>
@@ -519,6 +548,37 @@
           <div class="modal-footer">
             <button id="cancelImportBtn" class="btn btn-secondary" type="button">Cancel</button>
             <button id="confirmImportBtn" class="btn btn-primary" type="submit">Upload to Google Sheet</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Adjust Quota Modal -->
+    <div id="quotaModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="quotaModalTitle">
+      <div class="modal-card modal-sm">
+        <div class="modal-header">
+          <div>
+            <h2 id="quotaModalTitle" class="panel-title">Adjust Daily Quota</h2>
+            <p class="panel-desc" id="quotaModalEmail">—</p>
+          </div>
+          <button id="closeQuotaModalBtn" class="btn btn-ghost btn-sm" type="button">✕</button>
+        </div>
+        <form id="quotaForm" class="stack-form">
+          <div class="field">
+            <label for="quotaAcctType">Account Type</label>
+            <select id="quotaAcctType" class="select-input">
+              <option value="free_gmail">Free Gmail (90/day default)</option>
+              <option value="workspace">Google Workspace (1,500/day default)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="quotaDailyLimit">Daily Send Limit (1–2,000)</label>
+            <input id="quotaDailyLimit" type="number" min="1" max="2000" required class="text-input" />
+          </div>
+          <div id="quotaModalMeta" class="summary-box"></div>
+          <div class="modal-footer">
+            <button id="cancelQuotaBtn" class="btn btn-secondary" type="button">Cancel</button>
+            <button id="saveQuotaBtn" class="btn btn-primary" type="submit">Save Quota</button>
           </div>
         </form>
       </div>

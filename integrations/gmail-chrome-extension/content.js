@@ -154,8 +154,9 @@
         display: flex;
       }
       #ledgerops-drawer {
-        width: min(1280px, 95vw);
+        width: min(1440px, 95vw);
         height: 100vh;
+        height: 100dvh;
         background: #f8fafc;
         box-shadow: -16px 0 48px rgba(15, 23, 42, 0.32);
         display: flex;
@@ -167,6 +168,18 @@
         height: 100%;
         border: 0;
         background: #f8fafc;
+      }
+      @media (max-width: 768px) {
+        #ledgerops-drawer {
+          width: 100vw;
+        }
+        #ledgerops-fab {
+          right: 12px;
+          bottom: 12px;
+          height: 40px;
+          padding: 0 12px;
+          font-size: 12px;
+        }
       }
     `;
     document.head.appendChild(style);
@@ -223,20 +236,43 @@
     );
   }
 
-  function openDrawer() {
+  function publishAccountContext(ctx, acctIdx) {
+    window.__LEDGEROPS_ACCOUNT_CTX__ = {
+      email: ctx.email,
+      ambiguous: ctx.ambiguous,
+      candidates: ctx.candidates,
+      source: ctx.source,
+      accountIndex: acctIdx,
+    };
+    window.dispatchEvent(
+      new CustomEvent('ledgerops:account-context', {
+        detail: window.__LEDGEROPS_ACCOUNT_CTX__,
+      })
+    );
+  }
+
+  function openDrawer(targetView) {
     ensureUi();
     const ctx = detectGmailAccountContext();
     const acctIdx = getAccountIndexFromUrl();
     currentEmail = ctx.email;
     lastAmbiguous = ctx.ambiguous;
     lastAccountIndex = acctIdx;
+    publishAccountContext(ctx, acctIdx);
     const targetSrc = buildDashboardUrl(ctx.email, ctx.ambiguous);
     if (!iframeEl.src || iframeEl.dataset.email !== ctx.email || iframeEl.dataset.u !== acctIdx) {
       iframeEl.dataset.email = ctx.email;
       iframeEl.dataset.u = acctIdx;
-      iframeEl.src = targetSrc;
+      iframeEl.dataset.pendingView = targetView || '';
+      iframeEl.src = targetView ? `${targetSrc}&view=${encodeURIComponent(targetView)}` : targetSrc;
     } else {
       notifyIframeContext(ctx, acctIdx);
+      if (targetView && iframeEl.contentWindow) {
+        iframeEl.contentWindow.postMessage(
+          { type: 'LEDGEROPS_SWITCH_VIEW', view: targetView },
+          EXT_ORIGIN
+        );
+      }
     }
     overlayEl.classList.add('open');
     drawerOpen = true;
@@ -255,10 +291,24 @@
     else openDrawer();
   }
 
+  window.addEventListener('ledgerops:open-dashboard', (event) => {
+    const view = event && event.detail && event.detail.view ? String(event.detail.view) : 'overview';
+    openDrawer(view);
+  });
+
   window.addEventListener('message', (event) => {
     if (event.origin !== EXT_ORIGIN) return;
     if (event.data && event.data.type === 'LEDGEROPS_CLOSE_DRAWER') {
       closeDrawer();
+      return;
+    }
+    if (event.data && event.data.type === 'LEDGEROPS_COMPOSE_IN_GMAIL') {
+      closeDrawer();
+      window.dispatchEvent(
+        new CustomEvent('ledgerops:open-compose', {
+          detail: event.data.payload || {},
+        })
+      );
     }
   });
 
@@ -274,6 +324,7 @@
       currentEmail = ctx.email;
       lastAmbiguous = ctx.ambiguous;
       lastAccountIndex = acctIdx;
+      publishAccountContext(ctx, acctIdx);
       sendResponse({
         email: ctx.email,
         ambiguous: ctx.ambiguous,
@@ -301,12 +352,14 @@
     const changed =
       ctx.email !== currentEmail ||
       ctx.ambiguous !== lastAmbiguous ||
-      acctIdx !== lastAccountIndex;
+      acctIdx !== lastAccountIndex ||
+      !window.__LEDGEROPS_ACCOUNT_CTX__;
 
     if (changed) {
       currentEmail = ctx.email;
       lastAmbiguous = ctx.ambiguous;
       lastAccountIndex = acctIdx;
+      publishAccountContext(ctx, acctIdx);
       if (fabEl) {
         fabEl.title = ctx.email
           ? `Open LedgerOps Dashboard (${ctx.email})`

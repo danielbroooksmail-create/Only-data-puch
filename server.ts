@@ -3561,6 +3561,15 @@ for (const [routeName, actionName] of [
           category: 'campaign',
         });
       }
+      emitNotificationFromReq(req, {
+        event: 'campaign_started',
+        title: `Campaign ${routeName}d`,
+        message: `Campaign "${campaignId}" on ${resolved.account.email} was ${routeName}d.`,
+        severity: routeName === 'cancel' ? 'warning' : 'info',
+        targetType: 'campaign',
+        targetId: campaignId,
+        targetName: campaignId,
+      });
       res.json({ ok: true, result: upstream });
     } catch (err) {
       const code = err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code || '') : '';
@@ -5083,33 +5092,54 @@ app.post(
 );
 
 // Profile management endpoints
+function getAuthoritativeUserForProfile(req: Request): WorkspaceUser | undefined {
+  const authUser = getCallerUser(req);
+  if (authUser) {
+    const matched = state.workspaceSettings.users.find((u) => u.id === authUser.id);
+    if (matched) return matched;
+  }
+  return getPrimaryAdminUser();
+}
+
+function isSimpleValidEmail(value: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+}
+
 app.get('/api/profile', (req: Request, res: Response) => {
   const authUser = getCallerUser(req);
+  const authRecord = authUser
+    ? state.workspaceSettings.users.find((u) => u.id === authUser.id)
+    : undefined;
   if (authUser && !isAdminRole(authUser.role)) {
     const safeProfile: UserProfile = {
-      fullName: authUser.name,
-      email: authUser.email,
+      fullName: authRecord ? formatUserDisplayName(authRecord) : authUser.name,
+      email: authRecord?.email || authUser.email,
       role: authUser.role,
       department: '',
       location: '',
       address: '',
       postalCode: '',
       timezone: 'UTC',
-      phone: '',
+      phone: authRecord?.phone || '',
       bio: '',
       avatarUrl: '',
       profileUrls: [],
       emailDigest: false,
       securityAlerts: false,
-      twoFactorEnabled: Boolean(
-        state.workspaceSettings.users.find((u) => u.id === authUser.id)?.twoFactorEnabled
-      ),
+      twoFactorEnabled: Boolean(authRecord?.twoFactorEnabled),
       updatedAt: '',
     };
     res.json(safeProfile);
     return;
   }
-  res.json(state.profile);
+  const primaryRecord = authRecord ?? getPrimaryAdminUser();
+  res.json({
+    ...state.profile,
+    email: primaryRecord?.email || state.profile.email,
+    twoFactorEnabled: primaryRecord
+      ? Boolean(primaryRecord.twoFactorEnabled)
+      : Boolean(state.profile.twoFactorEnabled),
+  });
 });
 
 app.put('/api/profile', (req: Request, res: Response) => {
@@ -5117,6 +5147,29 @@ app.put('/api/profile', (req: Request, res: Response) => {
   if (!body.fullName?.trim() || !body.email?.trim() || !body.role?.trim()) {
     res.status(400).json({ error: 'Full name, email, and role are required.' });
     return;
+  }
+  const nextEmail = body.email.trim().slice(0, 120);
+  if (!isSimpleValidEmail(nextEmail)) {
+    res.status(400).json({ error: 'Please enter a valid login email address.' });
+    return;
+  }
+
+  const targetUser = getAuthoritativeUserForProfile(req);
+  const prevEmail = targetUser?.email || state.profile.email;
+  const emailChanged = nextEmail.toLowerCase() !== prevEmail.trim().toLowerCase();
+
+  if (targetUser && emailChanged) {
+    const conflict = state.workspaceSettings.users.some(
+      (u) => u.id !== targetUser.id && u.email.trim().toLowerCase() === nextEmail.toLowerCase()
+    );
+    if (conflict) {
+      res.status(409).json({ error: 'Another user account already uses that login email.' });
+      return;
+    }
+    targetUser.email = nextEmail;
+    sessionStore.syncUserSessionMetadata(targetUser);
+    // Clear pending login challenges issued under the previous email
+    pendingLoginChallenges.deleteForUser(targetUser.id);
   }
 
   const sanitizedUrls: ProfileUrlItem[] = Array.isArray(body.profileUrls)
@@ -5133,9 +5186,14 @@ app.put('/api/profile', (req: Request, res: Response) => {
         }))
     : state.profile.profileUrls ?? [];
 
+  // Never allow PUT /api/profile to blindly flip twoFactorEnabled without real TOTP verification.
+  const authoritativeTwoFactor = targetUser
+    ? Boolean(targetUser.twoFactorEnabled)
+    : Boolean(state.profile.twoFactorEnabled);
+
   state.profile = {
     fullName: body.fullName.trim(),
-    email: body.email.trim(),
+    email: nextEmail,
     role: body.role.trim(),
     department: body.department?.trim() || state.profile.department,
     location: body.location?.trim() || '',
@@ -5148,11 +5206,36 @@ app.put('/api/profile', (req: Request, res: Response) => {
     profileUrls: sanitizedUrls,
     emailDigest: Boolean(body.emailDigest),
     securityAlerts: Boolean(body.securityAlerts),
-    twoFactorEnabled: Boolean(body.twoFactorEnabled),
+    twoFactorEnabled: authoritativeTwoFactor,
     updatedAt: formatNow(),
   };
 
-  recordActivity('Updated profile details', state.profile.fullName, 'Profile Management');
+  if (emailChanged) {
+    recordActivity('Changed login email', `${prevEmail} → ${nextEmail}`, 'Profile Management');
+    emitNotificationFromReq(req, {
+      event: 'config_changed',
+      title: 'Login email updated',
+      message: `Primary login email changed from ${prevEmail} to ${nextEmail}.`,
+      severity: 'warning',
+      targetType: 'user',
+      targetId: targetUser?.id,
+      targetName: nextEmail,
+    });
+    governanceStore.recordSecurityAlert({
+      type: 'login_email_changed',
+      severity: 'medium',
+      message: `Login email updated from "${prevEmail}" to "${nextEmail}".`,
+      actorUserId: targetUser?.id,
+      actorEmail: nextEmail,
+      actorName: targetUser?.name || state.profile.fullName,
+      ip: getRequestIp(req),
+      path: req.path,
+      method: req.method,
+      targetId: targetUser?.id,
+    });
+  } else {
+    recordActivity('Updated profile details', state.profile.fullName, 'Profile Management');
+  }
   saveState(state);
   res.json(state.profile);
 });
@@ -5196,9 +5279,240 @@ app.post('/api/profile/password', (req: Request, res: Response) => {
     const { token } = sessionStore.createSession(authUser);
     setSessionCookie(req, res, token);
   }
-  recordActivity('Updated account password', authUser?.email ?? state.profile.email, 'Profile Management');
+  const targetEmail = authUser?.email ?? state.profile.email;
+  recordActivity('Updated account password', targetEmail, 'Profile Management');
+  emitNotificationFromReq(req, {
+    event: 'config_changed',
+    title: 'Account password changed',
+    message: `Sign-in password was updated for ${targetEmail}. All other active sessions were revoked.`,
+    severity: 'warning',
+    targetType: 'user',
+    targetId: userId,
+    targetName: targetEmail,
+  });
+  governanceStore.recordSecurityAlert({
+    type: 'password_changed',
+    severity: 'medium',
+    message: `Sign-in password changed for "${targetEmail}".`,
+    actorUserId: userId,
+    actorEmail: targetEmail,
+    actorName: authUser?.name || state.profile.fullName,
+    ip: getRequestIp(req),
+    path: req.path,
+    method: req.method,
+    targetId: userId,
+  });
   saveState(state);
   res.json({ updatedAt: formatNow(), message: 'Password updated.' });
+});
+
+// Self-service 2FA enrollment, verification, and disable endpoints (scoped strictly to caller)
+app.post('/api/profile/2fa/setup', async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Pragma', 'no-cache');
+  cleanupExpiredTwoFactorSessions();
+  const targetUser = getAuthoritativeUserForProfile(req);
+  if (!targetUser) {
+    res.status(404).json({ error: 'Authenticated user account not found.' });
+    return;
+  }
+  const issuer =
+    state.workspaceSettings.brandAssets.companyDisplayName?.trim().slice(0, 60) ||
+    'LedgerOps';
+  const accountLabel = targetUser.email || state.profile.email || 'user@workspace';
+  const secretBase32 = encodeBase32(crypto.randomBytes(20));
+  const otpauthUri = `otpauth://totp/${encodeURIComponent(issuer)}:${encodeURIComponent(accountLabel)}?secret=${secretBase32}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;
+  try {
+    const qrDataUrl = await QRCode.toDataURL(otpauthUri, {
+      errorCorrectionLevel: 'M',
+      margin: 1,
+      width: 240,
+      color: { dark: '#0f172a', light: '#ffffff' },
+    });
+    const setupId = `2fa_${crypto.randomUUID()}`;
+    pendingTwoFactorSessions.set(setupId, {
+      setupId,
+      secretBase32,
+      issuer,
+      accountLabel,
+      userId: targetUser.id,
+      verified: false,
+      attempts: 0,
+      createdAt: Date.now(),
+    });
+    const manualKey = secretBase32.replace(/(.{4})/g, '$1 ').trim();
+    res.json({ setupId, qrDataUrl, manualKey, otpauthUri, issuer, accountLabel });
+  } catch {
+    res.status(500).json({ error: 'Unable to generate authenticator QR code.' });
+  }
+});
+
+app.post('/api/profile/2fa/verify', async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Pragma', 'no-cache');
+  cleanupExpiredTwoFactorSessions();
+  const targetUser = getAuthoritativeUserForProfile(req);
+  if (!targetUser) {
+    res.status(404).json({ error: 'Authenticated user account not found.' });
+    return;
+  }
+  const { setupId, code } = req.body as { setupId?: string; code?: string };
+  if (!setupId || typeof setupId !== 'string') {
+    res.status(400).json({ error: 'Authenticator setup session is missing. Please restart 2FA setup.' });
+    return;
+  }
+  const session = pendingTwoFactorSessions.get(setupId);
+  if (!session || session.userId !== targetUser.id) {
+    res.status(400).json({ error: 'This 2FA setup session expired or does not match your account. Please start again.' });
+    return;
+  }
+  if (session.verified) {
+    res.status(409).json({ error: 'This 2FA setup session was already verified.' });
+    return;
+  }
+  const cleanCode = typeof code === 'string' ? code.replace(/\s+/g, '') : '';
+  if (!/^\d{6}$/.test(cleanCode)) {
+    session.attempts = (session.attempts || 0) + 1;
+    if (session.attempts >= TWO_FACTOR_SETUP_MAX_ATTEMPTS) {
+      pendingTwoFactorSessions.delete(setupId);
+      res.status(401).json({ error: 'Too many invalid verification codes. Please restart 2FA setup.' });
+      return;
+    }
+    res.status(400).json({ error: 'Please enter the full 6-digit code from your authenticator app.' });
+    return;
+  }
+  const matchedCounter = verifyTotpCodeWithCounter(session.secretBase32, cleanCode, 1);
+  if (matchedCounter === null) {
+    session.attempts = (session.attempts || 0) + 1;
+    if (session.attempts >= TWO_FACTOR_SETUP_MAX_ATTEMPTS) {
+      pendingTwoFactorSessions.delete(setupId);
+      res.status(401).json({ error: 'Too many invalid verification codes. Please restart 2FA setup.' });
+      return;
+    }
+    res.status(400).json({ error: 'Invalid verification code. Please check your authenticator app and try again.' });
+    return;
+  }
+
+  if (!state.userTwoFactorSecrets) state.userTwoFactorSecrets = {};
+  session.verified = true;
+  session.verifiedCounter = matchedCounter;
+  targetUser.twoFactorEnabled = true;
+  state.userTwoFactorSecrets[targetUser.id] = encryptTotpSecret(session.secretBase32);
+  if (targetUser.id === getPrimaryAdminUser()?.id || isAdminRole(normalizeAppRole(targetUser.role))) {
+    state.profile.twoFactorEnabled = true;
+  }
+  pendingTwoFactorSessions.delete(setupId);
+  pendingLoginChallenges.deleteForUser(targetUser.id);
+  await twoFactorReplayGuard.clearUser(targetUser.id);
+  await twoFactorReplayGuard.claimCounterAtomic(targetUser.id, matchedCounter);
+  recordActivity('Enabled 2FA authenticator', targetUser.email, 'Profile Management');
+  emitNotificationFromReq(req, {
+    event: 'config_changed',
+    title: 'Two-factor authentication enabled',
+    message: `TOTP authenticator verification was enabled for ${targetUser.email}.`,
+    severity: 'info',
+    targetType: 'user',
+    targetId: targetUser.id,
+    targetName: targetUser.email,
+  });
+  governanceStore.recordSecurityAlert({
+    type: 'two_factor_enabled',
+    severity: 'low',
+    message: `Two-factor authentication enabled for "${targetUser.email}".`,
+    actorUserId: targetUser.id,
+    actorEmail: targetUser.email,
+    actorName: targetUser.name,
+    ip: getRequestIp(req),
+    path: req.path,
+    method: req.method,
+    targetId: targetUser.id,
+  });
+  saveState(state);
+  res.json({ verified: true, twoFactorEnabled: true, user: targetUser });
+});
+
+app.post('/api/profile/2fa/disable', async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Pragma', 'no-cache');
+  const targetUser = getAuthoritativeUserForProfile(req);
+  if (!targetUser) {
+    res.status(404).json({ error: 'Authenticated user account not found.' });
+    return;
+  }
+  const { currentPassword, code } = (req.body ?? {}) as { currentPassword?: string; code?: string };
+  let authorized = false;
+
+  if (typeof currentPassword === 'string' && currentPassword.trim().length > 0) {
+    const existingHash = state.userPasswordHashes?.[targetUser.id];
+    const envPasscode = getEnvAdminPasscode();
+    const isAdmin = isAdminRole(normalizeAppRole(targetUser.role));
+    authorized = Boolean(
+      (existingHash && verifyPassword(currentPassword, existingHash)) ||
+        (isAdmin && envPasscode && timingSafeEqualSecret(currentPassword, envPasscode))
+    );
+  }
+  if (!authorized && typeof code === 'string' && /^\d{6}$/.test(code.replace(/\s+/g, ''))) {
+    const decrypted = readDecryptedTotpSecret(state.userTwoFactorSecrets?.[targetUser.id]);
+    if (decrypted.ok) {
+      const matched = verifyTotpCodeWithCounter(decrypted.secret, code.replace(/\s+/g, ''), 1);
+      if (matched !== null) {
+        const claimed = await twoFactorReplayGuard.claimCounterAtomic(targetUser.id, matched);
+        authorized = claimed.accepted;
+      }
+    }
+  }
+  if (!authorized) {
+    governanceStore.recordSecurityAlert({
+      type: 'two_factor_failure',
+      severity: 'medium',
+      message: `Failed attempt to disable 2FA for "${targetUser.email}" (invalid password or OTP).`,
+      actorUserId: targetUser.id,
+      actorEmail: targetUser.email,
+      actorName: targetUser.name,
+      ip: getRequestIp(req),
+      path: req.path,
+      method: req.method,
+      targetId: targetUser.id,
+    });
+    res.status(403).json({
+      error: 'Enter your current password or a valid 6-digit authenticator code to disable 2FA.',
+    });
+    return;
+  }
+
+  targetUser.twoFactorEnabled = false;
+  if (state.userTwoFactorSecrets) {
+    delete state.userTwoFactorSecrets[targetUser.id];
+  }
+  if (targetUser.id === getPrimaryAdminUser()?.id || isAdminRole(normalizeAppRole(targetUser.role))) {
+    state.profile.twoFactorEnabled = false;
+  }
+  pendingLoginChallenges.deleteForUser(targetUser.id);
+  await twoFactorReplayGuard.clearUser(targetUser.id);
+  recordActivity('Disabled 2FA authenticator', targetUser.email, 'Profile Management');
+  emitNotificationFromReq(req, {
+    event: 'config_changed',
+    title: 'Two-factor authentication disabled',
+    message: `TOTP authenticator verification was disabled for ${targetUser.email}.`,
+    severity: 'warning',
+    targetType: 'user',
+    targetId: targetUser.id,
+    targetName: targetUser.email,
+  });
+  governanceStore.recordSecurityAlert({
+    type: 'two_factor_disabled',
+    severity: 'high',
+    message: `Two-factor authentication was disabled for "${targetUser.email}".`,
+    actorUserId: targetUser.id,
+    actorEmail: targetUser.email,
+    actorName: targetUser.name,
+    ip: getRequestIp(req),
+    path: req.path,
+    method: req.method,
+    targetId: targetUser.id,
+  });
+  saveState(state);
+  res.json({ ok: true, twoFactorEnabled: false, user: targetUser });
 });
 
 function sanitizeApiTokenForResponse(tok: ApiAccessToken): Omit<ApiAccessToken, 'tokenValue' | 'tokenHash'> {
@@ -5525,12 +5839,24 @@ app.post('/api/workspace-settings/users/2fa/verify', async (req: Request, res: R
     }
     user.twoFactorEnabled = true;
     state.userTwoFactorSecrets[user.id] = encryptTotpSecret(session.secretBase32);
+    if (user.id === getPrimaryAdminUser()?.id || user.id === getCallerUser(req)?.id) {
+      state.profile.twoFactorEnabled = true;
+    }
     pendingTwoFactorSessions.delete(setupId);
     pendingLoginChallenges.deleteForUser(user.id);
     // Record the enrollment verification counter so the setup code cannot be replayed on first login
     await twoFactorReplayGuard.clearUser(user.id);
     await twoFactorReplayGuard.claimCounterAtomic(user.id, matchedCounter);
     recordActivity('Connected 2FA authenticator', user.email, 'Profile Management');
+    emitNotificationFromReq(req, {
+      event: 'config_changed',
+      title: 'Two-factor authentication enabled',
+      message: `TOTP authenticator verification was enabled for ${user.email}.`,
+      severity: 'info',
+      targetType: 'user',
+      targetId: user.id,
+      targetName: user.email,
+    });
     saveState(state);
     res.json({ verified: true, setupId, user });
     return;
@@ -5757,12 +6083,36 @@ app.patch('/api/workspace-settings/users/:id', async (req: Request, res: Respons
       }
     }
     user.twoFactorEnabled = twoFactorEnabled;
+    if (user.id === getPrimaryAdminUser()?.id || user.id === caller?.id) {
+      state.profile.twoFactorEnabled = twoFactorEnabled;
+    }
     if (!twoFactorEnabled) {
       pendingLoginChallenges.deleteForUser(user.id);
       if (state.userTwoFactorSecrets) {
         delete state.userTwoFactorSecrets[user.id];
       }
       await twoFactorReplayGuard.clearUser(user.id);
+      emitNotificationFromReq(req, {
+        event: 'config_changed',
+        title: 'Two-factor authentication disabled',
+        message: `TOTP authenticator verification was disabled for ${user.email}.`,
+        severity: 'warning',
+        targetType: 'user',
+        targetId: user.id,
+        targetName: user.email,
+      });
+      governanceStore.recordSecurityAlert({
+        type: 'two_factor_disabled',
+        severity: 'high',
+        message: `Two-factor authentication was disabled for "${user.email}".`,
+        actorUserId: caller?.id,
+        actorEmail: caller?.email,
+        actorName: caller?.name,
+        ip: getRequestIp(req),
+        path: req.path,
+        method: req.method,
+        targetId: user.id,
+      });
     }
   }
   sessionStore.syncUserSessionMetadata(user);
@@ -6061,6 +6411,26 @@ app.get('/api/governance/notifications', (req: Request, res: Response) => {
 app.patch('/api/governance/notifications/settings', (req: Request, res: Response) => {
   const body = (req.body ?? {}) as Record<string, unknown>;
   const settings = governanceStore.updateNotificationSettings(body);
+  const caller = getCallerUser(req);
+  emitNotificationFromReq(req, {
+    event: 'config_changed',
+    title: 'Notification settings updated',
+    message: `In-app alerts: ${settings.inAppEnabled ? 'On' : 'Off'} · Email alerts: ${settings.emailEnabled ? 'On' : 'Off'}.`,
+    severity: 'info',
+    targetType: 'config',
+    targetName: 'Owner Notifications',
+  });
+  governanceStore.recordSecurityAlert({
+    type: 'notification_settings_changed',
+    severity: 'low',
+    message: `Owner notification settings updated (in-app: ${settings.inAppEnabled ? 'enabled' : 'disabled'}, email: ${settings.emailEnabled ? 'enabled' : 'disabled'}).`,
+    actorUserId: caller?.id,
+    actorEmail: caller?.email,
+    actorName: caller?.name,
+    ip: getRequestIp(req),
+    path: req.path,
+    method: req.method,
+  });
   res.json({ ok: true, settings });
 });
 

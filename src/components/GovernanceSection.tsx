@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Activity,
   Bell,
   CheckCheck,
+  Download,
   Mail,
   RefreshCw,
   ShieldAlert,
@@ -10,14 +10,15 @@ import {
 } from 'lucide-react';
 import {
   api,
-  type EmployeePerformanceDto,
   type OwnerNotificationDto,
   type OwnerNotificationSettingsDto,
   type SecurityAlertDto,
 } from '../api/client.ts';
 import { showToast } from '../utils/toast.ts';
+import { GmailAccountsPanel } from './gmail/GmailAccountsPanel.tsx';
+import { ExtensionSetupPanel } from './gmail/ExtensionSetupPanel.tsx';
 
-type GovernanceTab = 'performance' | 'notifications' | 'alerts';
+type AccountsSecurityTab = 'accounts' | 'setup' | 'notifications' | 'alerts';
 
 interface GovernanceSectionProps {
   onSummaryChange?: (summary: { unreadNotifications: number; unresolvedAlerts: number }) => void;
@@ -27,11 +28,28 @@ const EVENT_LABELS: Array<[keyof OwnerNotificationSettingsDto['events'], string]
   ['account_added', 'Account added'],
   ['account_modified', 'Account modified / removed'],
   ['pipeline_created', 'Pipeline created'],
-  ['campaign_started', 'Campaign started'],
+  ['campaign_started', 'Campaign started / controlled'],
   ['sending_error', 'Sending / sync errors'],
-  ['config_changed', 'Configuration / sharing changes'],
+  ['config_changed', 'Account, login email, 2FA & config changes'],
   ['employee_offboarded', 'Employee offboarded'],
 ];
+
+const ALERT_TYPE_LABELS: Record<string, string> = {
+  failed_login: 'Failed Login',
+  disabled_login: 'Disabled Account Login',
+  unauthorized_admin_access: 'Unauthorized Admin Access',
+  unauthorized_download_access: 'Unauthorized Download',
+  unauthorized_pipeline_access: 'Unauthorized Pipeline Access',
+  unauthorized_account_access: 'Unauthorized Account Access',
+  two_factor_failure: '2FA Verification Failure',
+  two_factor_enabled: '2FA Enabled',
+  two_factor_disabled: '2FA Disabled',
+  login_email_changed: 'Login Email Changed',
+  password_changed: 'Password Changed',
+  notification_settings_changed: 'Notification Settings Changed',
+  repeated_failed_requests: 'Repeated Failed Requests',
+  quota_reservation_resolved: 'Quota Reservation Resolved',
+};
 
 function fmtDateTime(iso?: string | null): string {
   if (!iso) return '—';
@@ -46,10 +64,9 @@ function fmtDateTime(iso?: string | null): string {
 }
 
 export function GovernanceSection({ onSummaryChange }: GovernanceSectionProps) {
-  const [tab, setTab] = useState<GovernanceTab>('performance');
+  const [tab, setTab] = useState<AccountsSecurityTab>('accounts');
   const [loading, setLoading] = useState(true);
 
-  const [employees, setEmployees] = useState<EmployeePerformanceDto[]>([]);
   const [notifications, setNotifications] = useState<OwnerNotificationDto[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [notifSettings, setNotifSettings] = useState<OwnerNotificationSettingsDto | null>(null);
@@ -58,21 +75,28 @@ export function GovernanceSection({ onSummaryChange }: GovernanceSectionProps) {
   const [gmailAccounts, setGmailAccounts] = useState<Array<{ id: string; name?: string; email: string; enabled: boolean }>>([]);
 
   const [unreadOnly, setUnreadOnly] = useState(false);
+  const [eventFilter, setEventFilter] = useState('all');
   const [unresolvedOnly, setUnresolvedOnly] = useState(true);
   const [severityFilter, setSeverityFilter] = useState('all');
+  const [typeFilter, setTypeFilter] = useState('all');
   const [savingSettings, setSavingSettings] = useState(false);
   const [sendingTestEmail, setSendingTestEmail] = useState(false);
 
-  const loadAll = useCallback(async () => {
+  const loadGovernance = useCallback(async () => {
     setLoading(true);
     try {
-      const [perfRes, notifRes, alertRes, accRes] = await Promise.all([
-        api.getGovernancePerformance(),
-        api.getGovernanceNotifications({ unreadOnly }),
-        api.getGovernanceSecurityAlerts({ unresolvedOnly, severity: severityFilter }),
+      const [notifRes, alertRes, accRes] = await Promise.all([
+        api.getGovernanceNotifications({
+          unreadOnly,
+          event: eventFilter !== 'all' ? eventFilter : undefined,
+        }),
+        api.getGovernanceSecurityAlerts({
+          unresolvedOnly,
+          severity: severityFilter,
+          type: typeFilter !== 'all' ? typeFilter : undefined,
+        }),
         api.getGmailAccounts().catch(() => ({ accounts: [] })),
       ]);
-      setEmployees(perfRes.employees);
       setNotifications(notifRes.notifications);
       setUnreadCount(notifRes.unreadCount);
       setNotifSettings(notifRes.settings);
@@ -91,15 +115,15 @@ export function GovernanceSection({ onSummaryChange }: GovernanceSectionProps) {
         unresolvedAlerts: alertRes.unresolvedCount,
       });
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to load Team & Security data.');
+      showToast(err instanceof Error ? err.message : 'Unable to load Accounts & Security data.');
     } finally {
       setLoading(false);
     }
-  }, [unreadOnly, unresolvedOnly, severityFilter, onSummaryChange]);
+  }, [unreadOnly, eventFilter, unresolvedOnly, severityFilter, typeFilter, onSummaryChange]);
 
   useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
+    void loadGovernance();
+  }, [loadGovernance]);
 
   const handleSaveSettings = async () => {
     if (!notifSettings) return;
@@ -108,6 +132,7 @@ export function GovernanceSection({ onSummaryChange }: GovernanceSectionProps) {
       const res = await api.updateGovernanceNotificationSettings(notifSettings);
       setNotifSettings(res.settings);
       showToast('Notification settings saved.');
+      void loadGovernance();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to save notification settings.');
     } finally {
@@ -127,19 +152,54 @@ export function GovernanceSection({ onSummaryChange }: GovernanceSectionProps) {
     }
   };
 
-  const totalSent = employees.reduce((s, e) => s + e.emailsSent, 0);
-  const totalFailed = employees.reduce((s, e) => s + e.failedEmails, 0);
-  const totalReplies = employees.reduce((s, e) => s + e.replies, 0);
-  const totalCampaigns = employees.reduce((s, e) => s + e.campaignsExecuted, 0);
+  const handleMarkRead = async (id: string) => {
+    try {
+      await api.markGovernanceNotificationRead(id);
+      void loadGovernance();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to mark notification read.');
+    }
+  };
+
+  const handleMarkAllRead = async () => {
+    try {
+      const res = await api.markAllGovernanceNotificationsRead();
+      showToast(`Marked ${res.updated} notification(s) as read.`);
+      void loadGovernance();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to mark notifications read.');
+    }
+  };
+
+  const handleResolveAlert = async (id: string) => {
+    try {
+      await api.resolveSecurityAlert(id);
+      showToast('Security alert resolved.');
+      void loadGovernance();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to resolve security alert.');
+    }
+  };
+
+  const handleResolveAllAlerts = async () => {
+    try {
+      const res = await api.resolveAllSecurityAlerts();
+      showToast(`Resolved ${res.updated} security alert(s).`);
+      void loadGovernance();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to resolve security alerts.');
+    }
+  };
 
   return (
     <div className="space-y-5">
       {/* Header tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-1">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div className="flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-1 overflow-x-auto max-w-full">
           {(
             [
-              ['performance', 'Performance', Users, 0],
+              ['accounts', 'Manage Accounts', Users, 0],
+              ['setup', 'Extension & Apps Script', Download, 0],
               ['notifications', 'Owner Notifications', Bell, unreadCount],
               ['alerts', 'Security Alerts', ShieldAlert, unresolvedCount],
             ] as const
@@ -148,7 +208,7 @@ export function GovernanceSection({ onSummaryChange }: GovernanceSectionProps) {
               key={id}
               type="button"
               onClick={() => setTab(id)}
-              className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
+              className={`inline-flex items-center gap-2 rounded-lg px-3 sm:px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                 tab === id
                   ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-950'
                   : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -164,144 +224,61 @@ export function GovernanceSection({ onSummaryChange }: GovernanceSectionProps) {
             </button>
           ))}
         </div>
-        <button
-          type="button"
-          onClick={() => void loadAll()}
-          disabled={loading}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
-          <span>Refresh</span>
-        </button>
+        {(tab === 'notifications' || tab === 'alerts') && (
+          <button
+            type="button"
+            onClick={() => void loadGovernance()}
+            disabled={loading}
+            className="self-start sm:self-auto inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+            <span>Refresh</span>
+          </button>
+        )}
       </div>
 
-      {/* TAB 1: EMPLOYEE PERFORMANCE */}
-      {tab === 'performance' && (
-        <div className="space-y-4">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            {[
-              ['Campaigns Executed', totalCampaigns],
-              ['Emails Sent', totalSent],
-              ['Failed Emails', totalFailed],
-              ['Replies', totalReplies],
-            ].map(([label, val]) => (
-              <div
-                key={String(label)}
-                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4"
-              >
-                <p className="text-xs text-slate-500 dark:text-slate-400">{label}</p>
-                <p className="mt-1 text-2xl font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
-                  {Number(val).toLocaleString()}
-                </p>
-              </div>
-            ))}
-          </div>
-
-          <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
-            <table className="w-full text-left border-collapse min-w-[760px]">
-              <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 text-xs font-medium text-slate-500 dark:text-slate-400">
-                  <th className="py-3 px-4">Employee</th>
-                  <th className="py-3 px-3">Role / Status</th>
-                  <th className="py-3 px-3 text-right">Pipelines</th>
-                  <th className="py-3 px-3 text-right">Campaigns</th>
-                  <th className="py-3 px-3 text-right">Sent</th>
-                  <th className="py-3 px-3 text-right">Failed</th>
-                  <th className="py-3 px-3 text-right">Replies</th>
-                  <th className="py-3 px-4">Last Activity</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
-                {employees.map((emp) => (
-                  <tr key={emp.userId} className={emp.offboarded ? 'opacity-65' : ''}>
-                    <td className="py-3 px-4">
-                      <p className="font-semibold text-slate-900 dark:text-slate-100">{emp.userName}</p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">{emp.userEmail}</p>
-                    </td>
-                    <td className="py-3 px-3">
-                      <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
-                        <span>{emp.role}</span>
-                        {emp.offboarded && (
-                          <span className="rounded bg-slate-200 dark:bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 dark:text-slate-300">
-                            Offboarded
-                          </span>
-                        )}
-                      </span>
-                    </td>
-                    <td className="py-3 px-3 text-right tabular-nums">{emp.pipelinesCreated}</td>
-                    <td className="py-3 px-3 text-right tabular-nums">{emp.campaignsExecuted}</td>
-                    <td className="py-3 px-3 text-right tabular-nums font-medium text-emerald-700 dark:text-emerald-400">
-                      {emp.emailsSent}
-                    </td>
-                    <td className="py-3 px-3 text-right tabular-nums text-red-700 dark:text-red-400">
-                      {emp.failedEmails}
-                    </td>
-                    <td className="py-3 px-3 text-right tabular-nums text-blue-700 dark:text-blue-400">
-                      {emp.replies}
-                    </td>
-                    <td className="py-3 px-4 text-slate-600 dark:text-slate-400 whitespace-nowrap">
-                      {fmtDateTime(emp.lastActivityAt)}
-                    </td>
-                  </tr>
-                ))}
-                {employees.length === 0 && (
-                  <tr>
-                    <td colSpan={8} className="py-8 text-center text-slate-500">
-                      No employee activity recorded yet.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </section>
-
-          <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-2">
-            <h3 className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-slate-100">
-              <Activity className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Recent Employee Activity</span>
-            </h3>
-            <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
-              {employees
-                .flatMap((e) => e.recentActivity)
-                .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
-                .slice(0, 12)
-                .map((act) => (
-                  <div key={act.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                    <span className="text-slate-800 dark:text-slate-200">
-                      <strong>{act.userName}</strong> — {act.action}: <span className="text-slate-500">{act.target}</span>
-                    </span>
-                    <span className="text-[11px] text-slate-500 whitespace-nowrap">{fmtDateTime(act.createdAt)}</span>
-                  </div>
-                ))}
-              {employees.every((e) => e.recentActivity.length === 0) && (
-                <p className="py-3 text-slate-500">No recent employee actions logged.</p>
-              )}
-            </div>
-          </section>
-        </div>
+      {/* TAB 1: MANAGE ACCOUNTS */}
+      {tab === 'accounts' && (
+        <GmailAccountsPanel onAccountsChanged={() => void loadGovernance()} />
       )}
 
-      {/* TAB 2: OWNER NOTIFICATIONS */}
+      {/* TAB 2: EXTENSION & APPS SCRIPT */}
+      {tab === 'setup' && (
+        <ExtensionSetupPanel onOpenAccounts={() => setTab('accounts')} />
+      )}
+
+      {/* TAB 3: OWNER NOTIFICATIONS */}
       {tab === 'notifications' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-          <div className="lg:col-span-2 space-y-3">
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px] 2xl:grid-cols-[minmax(0,1fr)_360px] gap-5 items-start">
+          <div className="min-w-0 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
-                <input
-                  type="checkbox"
-                  checked={unreadOnly}
-                  onChange={(e) => setUnreadOnly(e.target.checked)}
-                />
-                <span>Unread only</span>
-              </label>
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={unreadOnly}
+                    onChange={(e) => setUnreadOnly(e.target.checked)}
+                  />
+                  <span>Unread only</span>
+                </label>
+                <select
+                  value={eventFilter}
+                  onChange={(e) => setEventFilter(e.target.value)}
+                  className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs"
+                >
+                  <option value="all">All events</option>
+                  {EVENT_LABELS.map(([key, label]) => (
+                    <option key={key} value={key}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </div>
               <button
                 type="button"
                 disabled={unreadCount === 0}
-                onClick={async () => {
-                  await api.markAllGovernanceNotificationsRead();
-                  void loadAll();
-                }}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40"
+                onClick={() => void handleMarkAllRead()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40"
               >
                 <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Mark all read</span>
@@ -312,25 +289,39 @@ export function GovernanceSection({ onSummaryChange }: GovernanceSectionProps) {
               {notifications.map((n) => (
                 <div
                   key={n.id}
-                  className={`flex items-start justify-between gap-3 px-4 py-3 text-xs ${
+                  className={`flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2.5 sm:gap-3 px-4 py-3 text-xs ${
                     n.read ? 'opacity-70' : 'bg-blue-50/30 dark:bg-blue-950/15'
                   }`}
                 >
                   <div className="min-w-0 space-y-0.5">
-                    <p className="font-semibold text-slate-900 dark:text-slate-100">{n.title}</p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="font-semibold text-slate-900 dark:text-slate-100">{n.title}</p>
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                          n.severity === 'critical'
+                            ? 'bg-red-100 text-red-700 dark:bg-red-950/50 dark:text-red-300'
+                            : n.severity === 'warning'
+                              ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
+                              : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                        }`}
+                      >
+                        {n.severity}
+                      </span>
+                    </div>
                     <p className="text-slate-600 dark:text-slate-300">{n.message}</p>
                     <p className="text-[11px] text-slate-500">
                       {fmtDateTime(n.createdAt)} · {n.actorName || 'System'}
-                      {n.emailStatus === 'sent' ? ' · Email sent' : n.emailStatus === 'failed' ? ' · Email failed' : ''}
+                      {n.emailStatus === 'sent'
+                        ? ' · Email sent'
+                        : n.emailStatus === 'failed'
+                          ? ` · Email failed${n.emailError ? `: ${n.emailError}` : ''}`
+                          : ''}
                     </p>
                   </div>
                   {!n.read && (
                     <button
                       type="button"
-                      onClick={async () => {
-                        await api.markGovernanceNotificationRead(n.id);
-                        void loadAll();
-                      }}
+                      onClick={() => void handleMarkRead(n.id)}
                       className="shrink-0 rounded-md border border-slate-200 dark:border-slate-700 px-2 py-1 text-[11px] font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
                     >
                       Mark read
@@ -339,7 +330,10 @@ export function GovernanceSection({ onSummaryChange }: GovernanceSectionProps) {
                 </div>
               ))}
               {notifications.length === 0 && (
-                <p className="py-10 text-center text-xs text-slate-500">No owner notifications.</p>
+                <div className="py-10 px-4 text-center text-xs text-slate-500 space-y-1">
+                  <p className="font-medium text-slate-700 dark:text-slate-300">No owner notifications yet.</p>
+                  <p>Real events such as account edits, pipeline creation, campaigns, login email changes, password resets, and 2FA updates appear here automatically.</p>
+                </div>
               )}
             </div>
           </div>
@@ -476,7 +470,7 @@ export function GovernanceSection({ onSummaryChange }: GovernanceSectionProps) {
         </div>
       )}
 
-      {/* TAB 3: SECURITY ALERTS */}
+      {/* TAB 4: SECURITY ALERTS */}
       {tab === 'alerts' && (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -500,15 +494,24 @@ export function GovernanceSection({ onSummaryChange }: GovernanceSectionProps) {
                 <option value="medium">Medium</option>
                 <option value="low">Low</option>
               </select>
+              <select
+                value={typeFilter}
+                onChange={(e) => setTypeFilter(e.target.value)}
+                className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs"
+              >
+                <option value="all">All alert types</option>
+                {Object.entries(ALERT_TYPE_LABELS).map(([key, label]) => (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                ))}
+              </select>
             </div>
             <button
               type="button"
               disabled={unresolvedCount === 0}
-              onClick={async () => {
-                await api.resolveAllSecurityAlerts();
-                void loadAll();
-              }}
-              className="rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40"
+              onClick={() => void handleResolveAllAlerts()}
+              className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40"
             >
               Resolve all
             </button>
@@ -516,19 +519,23 @@ export function GovernanceSection({ onSummaryChange }: GovernanceSectionProps) {
 
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
             {alerts.map((a) => (
-              <div key={a.id} className="flex items-start justify-between gap-3 px-4 py-3 text-xs">
+              <div key={a.id} className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2.5 sm:gap-3 px-4 py-3 text-xs">
                 <div className="space-y-0.5 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span
                       className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
                         a.severity === 'critical' || a.severity === 'high'
                           ? 'bg-red-100 text-red-700 dark:bg-red-950/50 dark:text-red-300'
-                          : 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
+                          : a.severity === 'medium'
+                            ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
+                            : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
                       }`}
                     >
                       {a.severity}
                     </span>
-                    <span className="font-mono text-[11px] text-slate-500">{a.type}</span>
+                    <span className="font-medium text-slate-700 dark:text-slate-300">
+                      {ALERT_TYPE_LABELS[a.type] || a.type}
+                    </span>
                     {a.resolved && (
                       <span className="text-[11px] text-emerald-700 dark:text-emerald-400">Resolved</span>
                     )}
@@ -538,15 +545,13 @@ export function GovernanceSection({ onSummaryChange }: GovernanceSectionProps) {
                     {fmtDateTime(a.createdAt)}
                     {a.method && a.path ? ` · ${a.method} ${a.path}` : ''}
                     {a.actorEmail ? ` · ${a.actorEmail}` : ''}
+                    {a.ip ? ` · ${a.ip}` : ''}
                   </p>
                 </div>
                 {!a.resolved && (
                   <button
                     type="button"
-                    onClick={async () => {
-                      await api.resolveSecurityAlert(a.id);
-                      void loadAll();
-                    }}
+                    onClick={() => void handleResolveAlert(a.id)}
                     className="shrink-0 rounded-md border border-slate-200 dark:border-slate-700 px-2.5 py-1 text-[11px] font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
                   >
                     Resolve
@@ -555,7 +560,10 @@ export function GovernanceSection({ onSummaryChange }: GovernanceSectionProps) {
               </div>
             ))}
             {alerts.length === 0 && (
-              <p className="py-10 text-center text-xs text-slate-500">No security alerts match your filter.</p>
+              <div className="py-10 px-4 text-center text-xs text-slate-500 space-y-1">
+                <p className="font-medium text-slate-700 dark:text-slate-300">No security alerts match your filter.</p>
+                <p>Failed sign-ins, 2FA changes, login email or password updates, and unauthorized access attempts are logged here in real time.</p>
+              </div>
             )}
           </div>
         </div>

@@ -233,7 +233,7 @@ function SlideOverDrawer({
           open ? 'translate-x-0' : 'translate-x-full'
         }`}
       >
-        <div className="px-7 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-4 shrink-0">
+        <div className="px-4 sm:px-7 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-4 shrink-0">
           <div>
             <h3 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-100 leading-tight">
               {title}
@@ -423,6 +423,21 @@ export function ProfileArea({
   const twoFactorOtpRefs = useRef<Array<HTMLInputElement | null>>([]);
   const twoFactorCloseTimerRef = useRef<number | null>(null);
 
+  // Self-service 2FA state inside Privacy & Security tab
+  const [selfTwoFactorOpen, setSelfTwoFactorOpen] = useState(false);
+  const [selfTwoFactorData, setSelfTwoFactorData] =
+    useState<TwoFactorSetupResponse | null>(null);
+  const [selfTwoFactorLoading, setSelfTwoFactorLoading] = useState(false);
+  const [selfTwoFactorCode, setSelfTwoFactorCode] = useState('');
+  const [selfTwoFactorVerifying, setSelfTwoFactorVerifying] = useState(false);
+  const [selfTwoFactorError, setSelfTwoFactorError] = useState<string | null>(null);
+  const [selfTwoFactorCopied, setSelfTwoFactorCopied] = useState(false);
+  const [selfDisableOpen, setSelfDisableOpen] = useState(false);
+  const [selfDisablePassword, setSelfDisablePassword] = useState('');
+  const [selfDisableCode, setSelfDisableCode] = useState('');
+  const [selfDisableLoading, setSelfDisableLoading] = useState(false);
+  const [selfDisableError, setSelfDisableError] = useState<string | null>(null);
+
   // Workspace admin settings state
   const [workspaceSettings, setWorkspaceSettings] =
     useState<WorkspaceAdminSettings | null>(null);
@@ -592,8 +607,7 @@ export function ProfileArea({
         JSON.stringify(profile.profileUrls ?? []);
 
     empty['privacy-security'] =
-      form.securityAlerts !== profile.securityAlerts ||
-      form.twoFactorEnabled !== profile.twoFactorEnabled;
+      form.securityAlerts !== profile.securityAlerts;
 
     if (workspaceSettings && generalForm) {
       const g = workspaceSettings.general;
@@ -824,6 +838,103 @@ export function ProfileArea({
       );
     } finally {
       setUpdatingPassword(false);
+    }
+  };
+
+  const handleStartSelfTwoFactorSetup = async () => {
+    setSelfTwoFactorOpen(true);
+    setSelfDisableOpen(false);
+    setSelfTwoFactorError(null);
+    setSelfTwoFactorCode('');
+    setSelfTwoFactorData(null);
+    setSelfTwoFactorLoading(true);
+    try {
+      const data = await api.setupProfileTwoFactor();
+      setSelfTwoFactorData(data);
+    } catch (err) {
+      setSelfTwoFactorError(
+        err instanceof Error ? err.message : 'Unable to start 2FA setup.'
+      );
+    } finally {
+      setSelfTwoFactorLoading(false);
+    }
+  };
+
+  const handleVerifySelfTwoFactor = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!selfTwoFactorData) return;
+    const clean = selfTwoFactorCode.replace(/\s+/g, '');
+    if (!/^\d{6}$/.test(clean)) {
+      setSelfTwoFactorError('Enter the 6-digit code from your authenticator app.');
+      return;
+    }
+    setSelfTwoFactorVerifying(true);
+    setSelfTwoFactorError(null);
+    try {
+      const res = await api.verifyProfileTwoFactor({
+        setupId: selfTwoFactorData.setupId,
+        code: clean,
+      });
+      if (profile) {
+        onProfileUpdated({ ...profile, twoFactorEnabled: true });
+      }
+      setForm((prev) => (prev ? { ...prev, twoFactorEnabled: true } : prev));
+      setWorkspaceSettings((prev) =>
+        prev
+          ? {
+              ...prev,
+              users: prev.users.map((u) => (u.id === res.user.id ? res.user : u)),
+            }
+          : prev
+      );
+      setSelfTwoFactorOpen(false);
+      setSelfTwoFactorData(null);
+      setSelfTwoFactorCode('');
+      showToast('Two-factor authentication is now enabled.');
+    } catch (err) {
+      setSelfTwoFactorError(
+        err instanceof Error ? err.message : 'Verification failed.'
+      );
+    } finally {
+      setSelfTwoFactorVerifying(false);
+    }
+  };
+
+  const handleDisableSelfTwoFactor = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!selfDisablePassword.trim() && !selfDisableCode.trim()) {
+      setSelfDisableError('Enter your current password or a 6-digit authenticator code.');
+      return;
+    }
+    setSelfDisableLoading(true);
+    setSelfDisableError(null);
+    try {
+      const res = await api.disableProfileTwoFactor({
+        currentPassword: selfDisablePassword.trim() || undefined,
+        code: selfDisableCode.trim() || undefined,
+      });
+      if (profile) {
+        onProfileUpdated({ ...profile, twoFactorEnabled: false });
+      }
+      setForm((prev) => (prev ? { ...prev, twoFactorEnabled: false } : prev));
+      setWorkspaceSettings((prev) =>
+        prev
+          ? {
+              ...prev,
+              users: prev.users.map((u) => (u.id === res.user.id ? res.user : u)),
+            }
+          : prev
+      );
+      setSelfDisableOpen(false);
+      setSelfDisablePassword('');
+      setSelfDisableCode('');
+      showToast('Two-factor authentication disabled.');
+    } catch (err) {
+      setSelfDisableError(
+        err instanceof Error ? err.message : 'Unable to disable 2FA.'
+      );
+    } finally {
+      setSelfDisableLoading(false);
     }
   };
 
@@ -1423,20 +1534,20 @@ export function ProfileArea({
         </div>
       )}
 
-      <div className="flex flex-col md:flex-row gap-6 lg:gap-7 items-start">
+      <div className="flex flex-col md:flex-row gap-5 lg:gap-7 items-start">
         {/* Left Submenu in Exact Requested Order */}
         <aside
           aria-label="Profile submenu"
-          className="w-full md:w-64 shrink-0 md:sticky md:top-[88px]"
+          className="w-full md:w-56 lg:w-64 shrink-0 md:sticky md:top-[88px]"
         >
-          <nav className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2">
-            <ul className="grid grid-cols-2 sm:grid-cols-3 md:flex md:flex-col gap-1">
+          <nav className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-1.5 sm:p-2 overflow-x-auto">
+            <ul className="flex md:flex-col gap-1 min-w-max md:min-w-0">
               {SUBMENU_ITEMS.map((item) => {
                 const Icon = item.icon;
                 const isActive = activeTab === item.id;
                 const hasUnsaved = dirtyByTab[item.id];
                 return (
-                  <li key={item.id}>
+                  <li key={item.id} className="shrink-0 md:shrink">
                     <button
                       type="button"
                       onClick={() => {
@@ -1444,7 +1555,7 @@ export function ProfileArea({
                         setError(null);
                       }}
                       aria-current={isActive ? 'page' : undefined}
-                      className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 dark:focus-visible:outline-slate-200 ${
+                      className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-xs sm:text-sm font-medium transition-colors text-left whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 dark:focus-visible:outline-slate-200 ${
                         isActive
                           ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-950'
                           : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100'
@@ -1597,7 +1708,7 @@ export function ProfileArea({
                     </div>
                     <div>
                       <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                        Email
+                        Login Email
                       </label>
                       <input
                         type="email"
@@ -1608,6 +1719,9 @@ export function ProfileArea({
                         }
                         className={inputClass}
                       />
+                      <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                        Used to sign in to this console. Saving updates your login email immediately.
+                      </p>
                     </div>
                     <div>
                       <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
@@ -3380,6 +3494,241 @@ export function ProfileArea({
           {/* 9. PRIVACY & SECURITY */}
           {activeTab === 'privacy-security' && (
             <>
+              {/* Real Two-Factor Authentication Management Card */}
+              <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                        Two-Factor Authentication
+                      </h2>
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold border ${
+                          profile?.twoFactorEnabled
+                            ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {profile?.twoFactorEnabled ? (
+                          <>
+                            <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                            <span>Enabled</span>
+                          </>
+                        ) : (
+                          <span>Not enabled</span>
+                        )}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Protect sign-ins with a 6-digit code from Google Authenticator, 1Password, or Authy (RFC 6238 TOTP).
+                    </p>
+                  </div>
+
+                  {profile?.twoFactorEnabled ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelfDisableOpen((prev) => !prev);
+                        setSelfTwoFactorOpen(false);
+                        setSelfDisableError(null);
+                      }}
+                      className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors whitespace-nowrap self-start sm:self-auto"
+                    >
+                      <span>{selfDisableOpen ? 'Cancel' : 'Disable 2FA'}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={selfTwoFactorLoading}
+                      onClick={() => void handleStartSelfTwoFactorSetup()}
+                      className="btn-brand-primary inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg disabled:opacity-50 whitespace-nowrap self-start sm:self-auto"
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{selfTwoFactorOpen ? 'Regenerate QR' : 'Enable 2FA'}</span>
+                    </button>
+                  )}
+                </div>
+
+                {/* Inline Enrollment Flow */}
+                {selfTwoFactorOpen && !profile?.twoFactorEnabled && (
+                  <div className="pt-5 border-t border-slate-200 dark:border-slate-800 grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
+                    <div className="flex flex-col items-center text-center gap-3">
+                      <div className="rounded-2xl bg-white border border-slate-200 p-3.5 flex items-center justify-center w-48 h-48">
+                        {selfTwoFactorLoading ? (
+                          <Loader2 className="h-6 w-6 animate-spin text-slate-400" />
+                        ) : selfTwoFactorData?.qrDataUrl ? (
+                          <img
+                            src={selfTwoFactorData.qrDataUrl}
+                            alt="Two-factor authentication QR code"
+                            className="w-40 h-40 object-contain select-none"
+                          />
+                        ) : (
+                          <span className="text-xs text-slate-400">QR unavailable</span>
+                        )}
+                      </div>
+                      {selfTwoFactorData?.manualKey && (
+                        <div className="w-full max-w-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 flex items-center justify-between gap-2 text-left">
+                          <div className="min-w-0">
+                            <span className="block text-[10px] uppercase tracking-wider text-slate-400">
+                              Manual key
+                            </span>
+                            <span className="font-mono text-[11px] text-slate-700 dark:text-slate-200 truncate block">
+                              {selfTwoFactorData.manualKey}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void navigator.clipboard.writeText(
+                                selfTwoFactorData.manualKey.replace(/\s+/g, '')
+                              );
+                              setSelfTwoFactorCopied(true);
+                              window.setTimeout(() => setSelfTwoFactorCopied(false), 1800);
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                          >
+                            {selfTwoFactorCopied ? (
+                              <>
+                                <Check className="h-3 w-3 text-emerald-600" />
+                                <span>Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-3 w-3" />
+                                <span>Copy</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    <form onSubmit={(e) => void handleVerifySelfTwoFactor(e)} className="space-y-4">
+                      <ol className="space-y-1.5 text-xs text-slate-600 dark:text-slate-300 list-decimal list-inside">
+                        <li>Scan the QR code with your authenticator app (or enter the manual key).</li>
+                        <li>Enter the 6-digit verification code shown in your app below.</li>
+                      </ol>
+
+                      {selfTwoFactorError && (
+                        <div className="rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 px-3 py-2 text-xs text-red-700 dark:text-red-400">
+                          {selfTwoFactorError}
+                        </div>
+                      )}
+
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                          6-digit verification code
+                        </label>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="one-time-code"
+                          maxLength={6}
+                          placeholder="123456"
+                          value={selfTwoFactorCode}
+                          onChange={(e) =>
+                            setSelfTwoFactorCode(e.target.value.replace(/\D/g, '').slice(0, 6))
+                          }
+                          className={`${inputClass} font-mono tracking-widest max-w-[200px]`}
+                        />
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="submit"
+                          disabled={
+                            selfTwoFactorVerifying ||
+                            !selfTwoFactorData ||
+                            selfTwoFactorCode.length !== 6
+                          }
+                          className="btn-brand-primary px-4 py-2 text-xs font-semibold rounded-lg disabled:opacity-50"
+                        >
+                          {selfTwoFactorVerifying ? 'Verifying...' : 'Verify & Enable'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelfTwoFactorOpen(false);
+                            setSelfTwoFactorData(null);
+                            setSelfTwoFactorCode('');
+                            setSelfTwoFactorError(null);
+                          }}
+                          className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+                )}
+
+                {/* Disable 2FA confirmation (requires password or OTP) */}
+                {selfDisableOpen && profile?.twoFactorEnabled && (
+                  <form
+                    onSubmit={(e) => void handleDisableSelfTwoFactor(e)}
+                    className="pt-5 border-t border-slate-200 dark:border-slate-800 space-y-4 max-w-md"
+                  >
+                    <p className="text-xs text-slate-600 dark:text-slate-300">
+                      Confirm your identity with either your current password or a 6-digit authenticator code to turn off two-factor authentication.
+                    </p>
+                    {selfDisableError && (
+                      <div className="rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 px-3 py-2 text-xs text-red-700 dark:text-red-400">
+                        {selfDisableError}
+                      </div>
+                    )}
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                        Current Password
+                      </label>
+                      <input
+                        type="password"
+                        value={selfDisablePassword}
+                        onChange={(e) => setSelfDisablePassword(e.target.value)}
+                        className={inputClass}
+                        placeholder="Enter current password"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                        Or 6-digit Authenticator Code
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        value={selfDisableCode}
+                        onChange={(e) =>
+                          setSelfDisableCode(e.target.value.replace(/\D/g, '').slice(0, 6))
+                        }
+                        className={`${inputClass} font-mono tracking-widest max-w-[200px]`}
+                        placeholder="123456"
+                      />
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="submit"
+                        disabled={selfDisableLoading}
+                        className="rounded-lg bg-red-600 hover:bg-red-700 text-white px-4 py-2 text-xs font-semibold disabled:opacity-50"
+                      >
+                        {selfDisableLoading ? 'Disabling...' : 'Confirm Disable'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelfDisableOpen(false);
+                          setSelfDisablePassword('');
+                          setSelfDisableCode('');
+                          setSelfDisableError(null);
+                        }}
+                        className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </section>
+
               <form
                 onSubmit={(e) => void handleSubmit(e)}
                 className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-200 dark:divide-slate-800"
@@ -3387,36 +3736,14 @@ export function ProfileArea({
                 <div className="p-6 space-y-4">
                   <div>
                     <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                      Privacy & Security
+                      Privacy &amp; Security Alerts
                     </h2>
                     <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                      Configure session verification and administrative security alerts.
+                      Configure administrative security alert preferences.
                     </p>
                   </div>
 
                   <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                    <label className="py-3 flex items-center justify-between gap-4 cursor-pointer">
-                      <div>
-                        <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
-                          Two-Factor Authentication
-                        </p>
-                        <p className="text-xs text-slate-500 dark:text-slate-400">
-                          Require secondary verification on new administrative sessions.
-                        </p>
-                      </div>
-                      <input
-                        type="checkbox"
-                        checked={form.twoFactorEnabled}
-                        onChange={(e) =>
-                          setForm({
-                            ...form,
-                            twoFactorEnabled: e.target.checked,
-                          })
-                        }
-                        className="h-4 w-4 accent-slate-900 dark:accent-slate-100 rounded"
-                      />
-                    </label>
-
                     <label className="py-3 flex items-center justify-between gap-4 cursor-pointer">
                       <div>
                         <p className="text-sm font-medium text-slate-900 dark:text-slate-100">

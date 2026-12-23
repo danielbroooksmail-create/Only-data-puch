@@ -401,6 +401,26 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  setupProfileTwoFactor: () =>
+    request<TwoFactorSetupResponse>('/api/profile/2fa/setup', {
+      method: 'POST',
+    }),
+  verifyProfileTwoFactor: (payload: { setupId: string; code: string }) =>
+    request<{ verified: true; twoFactorEnabled: true; user: WorkspaceUser }>(
+      '/api/profile/2fa/verify',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  disableProfileTwoFactor: (payload: { currentPassword?: string; code?: string }) =>
+    request<{ ok: true; twoFactorEnabled: false; user: WorkspaceUser }>(
+      '/api/profile/2fa/disable',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
 
   getWorkspaceSettings: () =>
     request<WorkspaceAdminSettings>('/api/workspace-settings'),
